@@ -1,7 +1,6 @@
 ---
 name: terraform
 description: Use when designing, implementing, reviewing, or operating Terraform infrastructure as code, including module and state architecture, plans and applies, provider upgrades, testing, security, and CI delivery.
-compatibility: "Requires terraform."
 disable-model-invocation: false
 ---
 

@@ -43,6 +43,7 @@ root/
     │   ├── (X) diagnosing-bugs/
     │   ├── (X) domain-modeling/
     │   ├── (X) grilling/
+    │   ├── orchestrate/
     │   ├── (X) pr/
     │   ├── (X) prototype/
     │   ├── (X) research/
@@ -65,6 +66,11 @@ root/
 
 `(X)` marks packages copied or adapted from
 [mattpocock/skills](https://github.com/mattpocock/skills).
+
+Some packages also ship standard custom agents as `agents/*.toml`.
+`scripts/install-skills.py` installs them to `$CODEX_HOME/agents` alongside the
+selected skill and replaces an agent file with the same name; pass
+`--no-agents` to install only the skill packages.
 
 ## Skill Catalog
 
@@ -89,6 +95,7 @@ root/
 | [`diagnosing-bugs`](skills/Helper/diagnosing-bugs/SKILL.md) | Hard bugs and performance regressions that need a structured diagnosis loop                        |
 | [`domain-modeling`](skills/Helper/domain-modeling/SKILL.md) | Glossary work, ADRs, and sharpening project terminology                                            |
 | [`grilling`](skills/Helper/grilling/SKILL.md)               | Stress-testing a plan, decision, or idea                                                           |
+| [`orchestrate`](skills/Helper/orchestrate/SKILL.md)         | Orchestrating subagents and custom agents, with subsessions and profiles for operating modes       |
 | [`pr`](skills/Helper/pr/SKILL.md)                           | Writing a PR body that is fast to review                                                           |
 | [`prototype`](skills/Helper/prototype/SKILL.md)             | Checking whether a state model, logic idea, or UI direction feels right                            |
 | [`research`](skills/Helper/research/SKILL.md)               | Gathering docs or API facts and capturing findings as Markdown                                     |

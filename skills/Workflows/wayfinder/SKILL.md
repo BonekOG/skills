@@ -1,7 +1,6 @@
 ---
 name: wayfinder
 description: Use when planning a huge chunk of work (more than one agent session can hold) as a shared map of decision tickets on the issue tracker, resolving them one at a time until the way to the destination is clear.
-compatibility: "Requires git."
 disable-model-invocation: true
 ---
 

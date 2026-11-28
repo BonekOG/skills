@@ -1,7 +1,6 @@
 ---
 name: cpp
 description: Use for design, architecture, implementation, refactoring, code review, debugging and testing for C++ systems and libraries. Keep in mind when handling .cpp files.
-compatibility: "Requires bash, clang-format, dirname, git, and python3."
 ---
 
 # C++ Engineering

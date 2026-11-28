@@ -3,7 +3,8 @@
 ## What this repository is
 
 This repository is a collection of skill packages for Codex and
-other agents. Packages live at `skills/<category>/<skill>/`. The `skills/`
+other agents, plus optional standard custom agents that ship with a package.
+Packages live at `skills/<category>/<skill>/`. The `skills/`
 directory and the category folders are containers without `SKILL.md`; every
 directory below them that contains a `SKILL.md` is one skill package. There is
 no application source code and no build system at the repository root.
@@ -15,7 +16,7 @@ The category folders group packages by audience:
   Dynamics NAV, C++, Kubernetes, Rust, Swift, and Terraform.
 - `Helper/` holds supporting workflows an agent uses during a session: research,
   prototyping, test-first development, code review, bug diagnosis, domain
-  modeling, grilling, PR writing, and interactive wizards.
+  modeling, grilling, orchestration, PR writing, and interactive wizards.
 - `Workflows/` holds commands a person invokes deliberately: PR babysitting,
   handoffs, interviews, implementation and ticket workflows, teaching,
   architecture improvement, and wayfinding. Most are manual-only.
@@ -99,6 +100,12 @@ stages all copies before changing the target, and skips `.DS_Store`,
 `__pycache__`, and compiled Python files while copying. Unrelated skills in the
 target directory stay untouched.
 
+A package may also ship standard custom agents as `agents/*.toml`. The
+installer stages them with the selected packages and installs them as
+`${CODEX_HOME:-$HOME/.codex}/agents/<name>.toml`. With `--target DIR`, it uses
+the sibling `DIR/../agents`. An agent file with the same name is replaced, and
+an identical file is left unchanged. Pass `--no-agents` to install only skills.
+
 Before copying, the installer calls `scripts/check-dependencies.py` for the
 selected packages. Invalid or missing `meta.json` files abort
 installation before the target is changed. Missing runtime commands are
@@ -118,22 +125,13 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
 - Set `name` to the skill directory name, using lowercase kebab-case.
 - Keep a stable `version` in the package's `meta.json`, for example `0.1.0`. Only a package content change requires a new version; moving the package between categories does not. The release contract is in [`RELEASING.md`](RELEASING.md).
 - Keep the independent repository version in the root `VERSION`. Changes outside `skills/` require a repository version bump; a repository-version-only bump is allowed to publish a snapshot of the current skill set.
-- Declare runtime executable requirements in the optional `compatibility` string, which the Agent
-  Skills specification defines for environment requirements and limits to 500 characters. Skills
-  without specific executable requirements omit the field. Do not use `metadata.requires` or
-  `metadata.version`; those are not portable Agent Skills fields. Harness support for interpreting
-  `compatibility` varies, so the repository's dependency checker is the local enforcement point.
-- Keep each skill's version and runtime command requirements in its `meta.json`. Update that file when
-  development adds or removes a runtime command. `check-format.py` rejects a missing or invalid
-  metadata file, stale `metadata.requires` or `metadata.version`, and any `compatibility` value that
-  differs from the canonical text generated from `meta.json`. The file uses `schemaVersion: 1`, a
-  stable `version`, a sorted unique `requires` list, and an optional `detail` string. Dependency
-  changes without package content changes are covered by the repository version, not by bumping
-  every skill version.
+- Declare runtime executable requirements only in `meta.json` under `requires`. SKILL.md frontmatter carries no `compatibility` field, and `metadata` may contain only `credits`. Do not use `metadata.requires` or `metadata.version`.
+- Keep each skill's version and runtime command requirements in its `meta.json`. Update that file when development adds or removes a runtime command. The file uses `schemaVersion: 1`, which must equal `METADATA_SCHEMA_VERSION` in `scripts/check-dependencies.py`, a stable `version`, a sorted unique `requires` list, and an optional `detail` string. `check-format.py` rejects a missing or invalid metadata file and a schema version that does not match. Dependency changes without package content changes are covered by the repository version, not by bumping every skill version.
 - Never add `SKILL.md` to `skills/`, `skills/Engineering/`, `skills/Helper/`, or `skills/Workflows/`; those are containers, not packages.
+- Keep each package root to SKILL.md and meta.json, plus the optional agents/, references/, scripts/, and templates/ directories. Markdown belongs in references/, and runnable files belong in scripts/ or templates/. `check-format.py` enforces this layout.
 - When adding or revising a `description`, write it in third person and begin with a use trigger such as `Use when` or `Use for`; `check-format.py` rejects any other opening. Name relevant file extensions when they help agents recognize when to invoke the skill.
 - Treat `SKILL.md` as the entry point and router. Keep its routing concise and point to the appropriate references.
-- Put detailed guidance in `references/` and load those files only when relevant to the task. Some imported packages keep topic files at the package root instead, such as `LOGIC.md`, `UI.md`, `tests.md`, or `ADR-FORMAT.md`; route to each of them from `SKILL.md` and keep the package's existing pattern. Use `references/` for new packages and substantial rewrites.
+- Put detailed guidance in `references/` and load those files only when relevant to the task. Route every reference from `SKILL.md`.
 - Do not duplicate reference content in `SKILL.md`; update the router and the reference that owns the guidance instead.
 - Optional `agents/openai.yaml` metadata may define `interface.display_name`,
   `interface.short_description`, `interface.default_prompt`, and
@@ -141,6 +139,7 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
   `interface.short_description` must be non-empty; `interface.default_prompt` is optional. If
   either `policy.allow_implicit_invocation` or frontmatter `disable-model-invocation` is present,
   both are required and must be inverse.
+- Optional `agents/*.toml` files are standard custom-agent definitions, not skill UI metadata. Each must define non-empty `name`, `description`, and `developer_instructions`, use a filename equal to `name`, be mentioned in `SKILL.md`, and leave sandbox, approval policy, provider, and MCP settings to the parent session. Agent names must be unique across the repository. `check-format.py` enforces this format, and `scripts/install-skills.py` installs the files under `${CODEX_HOME:-$HOME/.codex}/agents`.
 - Keep each skill's runnable tooling with that skill. Optional `scripts/` and `templates/` must be runnable or directly usable, documented, and portable, and every file in them must be named in the package's `SKILL.md`; `check-format.py` rejects an unreferenced file. Document runnable tooling's expected working directory, prerequisites, exit codes, and whether a clean run is a verdict.
 - Keep Markdown tables well-formed and every relative Markdown link pointed at a real repository path.
 
@@ -155,8 +154,7 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
 7. Bump `version` in the package `meta.json` according to [`RELEASING.md`](RELEASING.md) when the package content changes. A category move keeps the existing version and install name. Bump the root `VERSION` when repository tooling, workflows, or documentation change.
 8. When a package moves to a different category, update its link in `README.md`, its path in this file, and any repository documentation that names it. Its directory name and frontmatter `name` stay the same.
 9. When a package changes its installed name, bump the package's major version and update every name reference.
-10. Update `meta.json` and the corresponding `compatibility` frontmatter when runtime command
-    requirements change.
+10. Update `meta.json` `requires` when runtime command requirements change.
 
 ## Adding a new skill
 
@@ -166,7 +164,7 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
    initial version, and the exact `requires` list for the skill.
 4. Make `SKILL.md` the concise entry point and router. Include an instruction to load only what the task needs.
 5. Add `references/` only when detailed guidance needs separate files. Name each reference by topic and route to it from `SKILL.md`.
-6. Add `agents/openai.yaml`, scripts, or templates only when useful; follow the format contract above.
+6. Add `agents/openai.yaml`, optional standard custom agents under `agents/*.toml`, scripts, or templates only when useful; follow the format contract above.
 7. Create or update the skill's row in the matching table in `README.md` and update the layout section in this `AGENTS.md`.
 8. Run the release-aware validation commands below and report exactly what you checked.
 
@@ -203,13 +201,15 @@ python3 scripts/check-format.py
 ```
 
 It discovers every `SKILL.md` under `skills/`, so category depth does not
-matter. It verifies frontmatter, names, trigger-led descriptions, stable versions
-in `meta.json` and the root `VERSION`, metadata completeness, canonical
-`compatibility` values, agent metadata fields, invocation-policy consistency,
-relative Markdown links in the repository, and that every file in a
-`references/`, `scripts/`, or `templates/` directory is mentioned in its
-`SKILL.md`. It locates the repository root from its own path, so it runs from
-any directory. The history-aware version check is `release.py check --base`.
+matter. It verifies the frontmatter of each `SKILL.md`, including the required
+`name` and `description`, the allowed optional fields, and the absence of a
+`compatibility` field. It checks each `meta.json` for the repository schema
+version, a stable version, and a `requires` list, and it reconciles every package
+with exactly one metadata file. It also checks agent metadata and invocation
+policy, the root `VERSION`, relative Markdown links, that every file under
+`references/`, `scripts/`, and `templates/` is mentioned in its `SKILL.md`, and
+the package layout. It locates the repository root from its own path, so it runs
+from any directory. The history-aware version check is `release.py check --base`.
 
 Compare the branch against its target branch when running the underlying checks
 directly:

@@ -25,18 +25,38 @@ VERSION_PATTERN = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*
 DESCRIPTION_TRIGGER = re.compile(r"Use (?:when|for|this)\b", re.IGNORECASE)
 FENCE_PATTERN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 FIELD_PATTERN = re.compile(r"^(name|description):[ \t]*(.*?)\s*$", re.MULTILINE)
-COMPATIBILITY_PATTERN = re.compile(r"^compatibility:[ \t]*(.*?)\s*$", re.MULTILINE)
 DISABLE_MODEL_INVOCATION_PATTERN = re.compile(
     r"^disable-model-invocation:[ \t]*(.*?)\s*$", re.MULTILINE
-)
-OBSOLETE_REQUIRES_PATTERN = re.compile(
-    r"(?:^[ \t]*requires[ \t]*:|^metadata:[ \t]*\{[^\n}]*\brequires[ \t]*:)",
-    re.MULTILINE,
 )
 YAML_FIELD_PATTERN = re.compile(
     r"^(?P<indent> *)(?P<key>[A-Za-z_][A-Za-z0-9_]*):(?:[ \t]*(?P<value>.*))?$"
 )
 OPENAI_METADATA_FILE = "agents/openai.yaml"
+AGENT_SUFFIX = ".toml"
+AGENT_REQUIRED_FIELDS = ("name", "description", "developer_instructions")
+AGENT_FORBIDDEN_FIELDS = {
+    "sandbox_mode",
+    "approval_policy",
+    "model_provider",
+    "mcp_servers",
+}
+TOML_ASSIGNMENT_PATTERN = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(.*)$")
+REQUIRED_FRONTMATTER = ("name", "description")
+OPTIONAL_FRONTMATTER = (
+    "allowed-tools",
+    "argument-hint",
+    "disable-model-invocation",
+    "metadata",
+)
+FORBIDDEN_FRONTMATTER = {
+    "compatibility": (
+        "remove compatibility; declare runtime requirements in meta.json under requires"
+    ),
+}
+ALLOWED_METADATA_FIELDS = ("credits",)
+TOP_LEVEL_KEY_PATTERN = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):", re.MULTILINE)
+INLINE_METADATA_PATTERN = re.compile(r"^metadata:[ \t]*\S", re.MULTILINE)
+NESTED_KEY_PATTERN = re.compile(r"^[ \t]+([A-Za-z][A-Za-z0-9_-]*):")
 
 
 def mask_code(text: str) -> str:
@@ -54,7 +74,9 @@ def mask_code(text: str) -> str:
             masked_lines.append("".join("\n" if char == "\n" else " " for char in line))
             continue
         if fence_char is not None:
-            close_pattern = rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_size},}}[ \t]*\r?\n?$"
+            close_pattern = (
+                rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_size},}}[ \t]*\r?\n?$"
+            )
             if re.match(close_pattern, line):
                 fence_char = None
                 fence_size = 0
@@ -187,7 +209,11 @@ def inline_destinations(text: str) -> list[str]:
         if text[index] == "\\":
             index += 2
             continue
-        opening = index + 1 if text[index] == "!" and index + 1 < len(text) and text[index + 1] == "[" else index
+        opening = (
+            index + 1
+            if text[index] == "!" and index + 1 < len(text) and text[index + 1] == "["
+            else index
+        )
         if text[opening] != "[":
             index += 1
             continue
@@ -213,25 +239,23 @@ def parse_scalar(raw: str) -> str:
     return value
 
 
-def has_metadata_version(frontmatter: str) -> bool:
-    """Return whether frontmatter keeps an obsolete metadata.version field."""
+def metadata_keys(frontmatter: str) -> list[str]:
+    """Return the keys nested under the metadata block."""
+    keys: list[str] = []
     in_metadata = False
     for line in frontmatter.splitlines():
         if line.startswith("metadata:"):
-            if re.search(r"\bversion\s*:", line):
-                return True
             in_metadata = True
             continue
-        if not in_metadata:
-            continue
-        if not line.strip():
+        if not in_metadata or not line.strip():
             continue
         if not line.startswith((" ", "\t")):
             in_metadata = False
             continue
-        if re.match(r"^[ \t]+version[ \t]*:", line):
-            return True
-    return False
+        match = NESTED_KEY_PATTERN.match(line)
+        if match:
+            keys.append(match.group(1))
+    return keys
 
 
 def validate_frontmatter(
@@ -250,12 +274,28 @@ def validate_frontmatter(
 
     frontmatter = "\n".join(lines[1:closing])
     fields = dict(FIELD_PATTERN.findall(frontmatter))
+    keys = TOP_LEVEL_KEY_PATTERN.findall(frontmatter)
+    for key in REQUIRED_FRONTMATTER:
+        if key not in keys:
+            problems.append(f"{relative}: missing frontmatter field {key!r}")
+    if len(keys) != len(set(keys)):
+        problems.append(f"{relative}: duplicate frontmatter field")
+    for key in keys:
+        if key in FORBIDDEN_FRONTMATTER:
+            problems.append(f"{relative}: {FORBIDDEN_FRONTMATTER[key]}")
+        elif key not in REQUIRED_FRONTMATTER and key not in OPTIONAL_FRONTMATTER:
+            problems.append(f"{relative}: unknown frontmatter field {key!r}")
+    if INLINE_METADATA_PATTERN.search(frontmatter):
+        problems.append(
+            f"{relative}: metadata must be a block mapping that contains only credits"
+        )
+    for key in metadata_keys(frontmatter):
+        if key not in ALLOWED_METADATA_FIELDS:
+            problems.append(
+                f"{relative}: metadata.{key} is not allowed; metadata may only contain credits"
+            )
     name = fields.get("name", "").strip().strip("\"'").strip()
     description = fields.get("description", "").strip().strip("\"'").strip()
-    compatibility_match = COMPATIBILITY_PATTERN.search(frontmatter)
-    compatibility = (
-        parse_scalar(compatibility_match.group(1)) if compatibility_match else ""
-    )
     disable_match = DISABLE_MODEL_INVOCATION_PATTERN.search(frontmatter)
     disable_model_invocation = ""
     if disable_match:
@@ -281,21 +321,7 @@ def validate_frontmatter(
         problems.append(
             f"{relative}: description must begin with a use trigger such as 'Use when'"
         )
-    if len(compatibility) > 500:
-        problems.append(f"{relative}: compatibility exceeds 500 characters")
-    if OBSOLETE_REQUIRES_PATTERN.search(frontmatter):
-        problems.append(
-            f"{relative}: replace metadata.requires with the compatibility field"
-        )
-    if has_metadata_version(frontmatter):
-        problems.append(
-            f"{relative}: remove metadata.version; store the skill version in meta.json"
-        )
-    result = {
-        "name": name,
-        "description": description,
-        "compatibility": compatibility,
-    }
+    result = {"name": name, "description": description}
     if disable_model_invocation:
         result["disable_model_invocation"] = disable_model_invocation
     return result
@@ -305,7 +331,9 @@ def validate_repository_version(root: Path, problems: list[str]) -> bool:
     """Validate the independent stable SemVer version of the repository."""
     version_file = root / "VERSION"
     if not version_file.is_file():
-        problems.append("VERSION: missing repository version file at the repository root")
+        problems.append(
+            "VERSION: missing repository version file at the repository root"
+        )
         return False
     raw = version_file.read_text(encoding="utf-8", errors="replace")
     if "\r" in raw or not raw.endswith("\n") or raw.count("\n") != 1:
@@ -327,11 +355,15 @@ def load_dependency_checker(root: Path, problems: list[str]):
     """Load the skill metadata parser and executable checker."""
     script = root / "scripts" / "check-dependencies.py"
     if not script.is_file():
-        problems.append(f"{script.relative_to(root).as_posix()}: missing dependency checker")
+        problems.append(
+            f"{script.relative_to(root).as_posix()}: missing dependency checker"
+        )
         return None
     spec = importlib.util.spec_from_file_location("skill_dependency_checker", script)
     if spec is None or spec.loader is None:
-        problems.append(f"{script.relative_to(root).as_posix()}: cannot load dependency checker")
+        problems.append(
+            f"{script.relative_to(root).as_posix()}: cannot load dependency checker"
+        )
         return None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -346,21 +378,114 @@ def load_dependency_checker(root: Path, problems: list[str]):
     return module
 
 
+def validate_package_layout(package: Path, root: Path, problems: list[str]) -> None:
+    """Keep package roots to SKILL.md, meta.json, and the supported bundles."""
+    allowed_directories = {"agents", "references", "scripts", "templates"}
+    allowed_files = {"SKILL.md", "meta.json"}
+    for entry in sorted(package.iterdir()):
+        if entry.name.startswith("."):
+            continue
+        relative = entry.relative_to(root).as_posix()
+        if entry.is_dir():
+            if entry.name not in allowed_directories:
+                problems.append(
+                    f"{relative}: unexpected directory; use agents/, references/, "
+                    "scripts/, or templates/"
+                )
+        elif entry.name not in allowed_files:
+            problems.append(
+                f"{relative}: loose file in package root; keep only SKILL.md and "
+                "meta.json there"
+            )
+
+
+def toml_top_level_fields(text: str) -> dict[str, str]:
+    """Read the top-level scalar fields used by standard custom agents."""
+    fields: dict[str, str] = {}
+    delimiter: str | None = None
+    for line in text.splitlines():
+        if delimiter is not None:
+            if delimiter in line:
+                delimiter = None
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("["):
+            break
+        match = TOML_ASSIGNMENT_PATTERN.match(line)
+        if match is None:
+            continue
+        key, value = match.group(1), match.group(2).strip()
+        fields[key] = value
+        if value.startswith('"""') or value.startswith("'''"):
+            opening = value[:3]
+            if value.count(opening) == 1:
+                delimiter = opening
+    return fields
+
+
+def validate_custom_agents(skill_file: Path, root: Path, problems: list[str]) -> int:
+    """Validate standard custom agents shipped in a package's agents/ directory."""
+    agent_dir = skill_file.parent / "agents"
+    if not agent_dir.is_dir():
+        return 0
+    skill_text = skill_file.read_text(encoding="utf-8", errors="replace")
+    relative_skill = skill_file.relative_to(root).as_posix()
+    checked = 0
+    for path in sorted(agent_dir.glob(f"*{AGENT_SUFFIX}")):
+        if not path.is_file():
+            continue
+        checked += 1
+        relative = path.relative_to(root).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            problems.append(f"{relative}: cannot read standard custom agent: {exc}")
+            continue
+        lines = text.splitlines()
+        fields = toml_top_level_fields(text)
+        for key in AGENT_REQUIRED_FIELDS:
+            if not fields.get(key, "").strip():
+                problems.append(f"{relative}: missing or empty top-level field {key!r}")
+        name = fields.get("name", "").strip().strip('"').strip("'")
+        if name and name != path.stem:
+            problems.append(
+                f"{relative}: name {name!r} must match the filename {path.stem!r}"
+            )
+        for key in sorted(AGENT_FORBIDDEN_FIELDS & fields.keys()):
+            problems.append(
+                f"{relative}: standard custom agents cannot override {key!r}; "
+                "set it on the parent session"
+            )
+        for line in lines:
+            stripped = line.strip()
+            if not stripped.startswith("[") or stripped.startswith("[["):
+                continue
+            table = stripped.strip("[]").split(".", 1)[0].strip()
+            if table in AGENT_FORBIDDEN_FIELDS:
+                problems.append(
+                    f"{relative}: standard custom agents cannot configure "
+                    f"[{table}]; set it on the parent session"
+                )
+        relative_agent = path.relative_to(skill_file.parent).as_posix()
+        if path.name not in skill_text and relative_agent not in skill_text:
+            problems.append(
+                f"{relative}: standard custom agent is not mentioned in "
+                f"{relative_skill}"
+            )
+    return checked
+
+
 def validate_dependency_metadata(
-    skills: list[Path],
-    frontmatter: dict[str, dict[str, str]],
-    root: Path,
-    problems: list[str],
+    skills: list[Path], root: Path, problems: list[str]
 ) -> None:
-    """Require skill metadata, compatibility text, and packages to stay in sync."""
+    """Require exactly one valid meta.json per skill package."""
     checker = load_dependency_checker(root, problems)
     if checker is None:
         return
-    try:
-        registry = checker.load_skill_metadata(root)
-    except checker.SkillMetadataError as exc:
-        problems.append(str(exc))
-        return
+    registry, metadata_problems = checker.collect_skill_metadata(root)
+    problems.extend(metadata_problems)
     for problem in checker.validate_skill_metadata(registry):
         problems.append(f"scripts/check-dependencies.py: {problem}")
 
@@ -372,29 +497,16 @@ def validate_dependency_metadata(
                 f"{legacy_version.relative_to(root).as_posix()}: remove legacy VERSION; "
                 "store the skill version in meta.json"
             )
-    for name in sorted(set(registry) - set(actual)):
-        problems.append(f"meta.json: skill {name!r} has no package")
-    for name in sorted(set(actual) - set(registry)):
-        problems.append(
-            f"{actual[name].relative_to(root).as_posix()}: missing meta.json"
-        )
-
-    for name, spec in registry.items():
-        if name not in frontmatter:
+    packages = {skill_file.parent.resolve() for skill_file in skills}
+    skills_dir = root / "skills"
+    for metadata_path in sorted(skills_dir.rglob("meta.json")):
+        relative_parts = metadata_path.relative_to(skills_dir).parts
+        if ".git" in relative_parts:
             continue
-        expected = checker.compatibility_for(spec)
-        actual_compatibility = frontmatter[name].get("compatibility", "")
-        relative = actual[name].relative_to(root).as_posix()
-        if expected is None and actual_compatibility:
+        if metadata_path.parent.resolve() not in packages:
             problems.append(
-                f"{relative}: compatibility is declared but meta.json has no commands"
-            )
-        elif expected is not None and not actual_compatibility:
-            problems.append(f"{relative}: missing compatibility: {expected}")
-        elif expected is not None and actual_compatibility != expected:
-            problems.append(
-                f"{relative}: compatibility must exactly match meta.json: "
-                f"{expected}"
+                f"{metadata_path.relative_to(root).as_posix()}: metadata without a "
+                "SKILL.md package"
             )
 
 
@@ -577,31 +689,45 @@ def main() -> int:
     root = Path(__file__).resolve().parent.parent
     problems: list[str] = []
     skills_dir = root / "skills"
-    skills = sorted(skills_dir.rglob("SKILL.md")) if skills_dir.is_dir() else []
+    skills = (
+        sorted(
+            path
+            for path in skills_dir.rglob("SKILL.md")
+            if ".git" not in path.relative_to(skills_dir).parts
+        )
+        if skills_dir.is_dir()
+        else []
+    )
     markdown_files = sorted(
-        path for path in root.rglob("*.md") if ".git" not in path.relative_to(root).parts
+        path
+        for path in root.rglob("*.md")
+        if ".git" not in path.relative_to(root).parts
     )
     checked_links = 0
     checked_references = 0
     checked_assets = 0
+    checked_agents = 0
     checked_versions = 0
     checked_repository_version = validate_repository_version(root, problems)
-    frontmatter_by_name: dict[str, dict[str, str]] = {}
-
     for skill_file in skills:
         relative_skill = skill_file.relative_to(root).as_posix()
         skill_frontmatter = validate_frontmatter(skill_file, relative_skill, problems)
-        if skill_frontmatter:
-            frontmatter_by_name[skill_file.parent.name] = skill_frontmatter
         validate_openai_metadata(skill_file, skill_frontmatter, root, problems)
+        validate_package_layout(skill_file.parent, root, problems)
+        checked_agents += validate_custom_agents(skill_file, root, problems)
         checked_versions += 1
         skill_text = skill_file.read_text(encoding="utf-8", errors="replace")
         references_dir = skill_file.parent / "references"
         if references_dir.is_dir():
-            for reference in sorted(path for path in references_dir.rglob("*") if path.is_file()):
+            for reference in sorted(
+                path for path in references_dir.rglob("*") if path.is_file()
+            ):
                 checked_references += 1
                 relative_reference = reference.relative_to(skill_file.parent).as_posix()
-                if relative_reference not in skill_text and reference.name not in skill_text:
+                if (
+                    relative_reference not in skill_text
+                    and reference.name not in skill_text
+                ):
                     problems.append(
                         f"{reference.relative_to(root).as_posix()}: reference is not mentioned "
                         f"in {relative_skill}"
@@ -610,7 +736,9 @@ def main() -> int:
             bundle_dir = skill_file.parent / bundle
             if not bundle_dir.is_dir():
                 continue
-            for asset in sorted(path for path in bundle_dir.rglob("*") if path.is_file()):
+            for asset in sorted(
+                path for path in bundle_dir.rglob("*") if path.is_file()
+            ):
                 if asset.name.startswith("."):
                     continue
                 checked_assets += 1
@@ -620,7 +748,7 @@ def main() -> int:
                         f"in {relative_skill}"
                     )
 
-    validate_dependency_metadata(skills, frontmatter_by_name, root, problems)
+    validate_dependency_metadata(skills, root, problems)
 
     for markdown_file in markdown_files:
         relative_markdown = markdown_file.relative_to(root).as_posix()
@@ -634,7 +762,8 @@ def main() -> int:
     print(
         f"Checked {len(skills)} skill files, {len(markdown_files)} Markdown files, "
         f"{checked_links} inline links, {checked_references} reference files, and "
-        f"{checked_assets} bundled assets, plus {checked_versions} skill versions"
+        f"{checked_assets} bundled assets, {checked_agents} standard agent(s), plus "
+        f"{checked_versions} skill versions"
         f" and {'one repository version' if checked_repository_version else 'no valid repository version'}."
     )
     if problems:

@@ -9,7 +9,7 @@ missing language toolchain does not prevent copying the skill files. The
 dependency checker remains available for a strict machine-specific report.
 
 Usage:
-  python scripts/install-skills.py [--target DIR] [--skill NAME[,NAME...]] [--dry-run]
+  python scripts/install-skills.py [--target DIR] [--skill NAME[,NAME...]] [--dry-run] [--no-agents]
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -26,6 +27,10 @@ from typing import Sequence
 
 
 SKILL_META_FILE = "meta.json"
+AGENT_SUFFIX = ".toml"
+AGENT_NAME_PATTERN = re.compile(
+    r'^[ \t]*name[ \t]*=[ \t]*"([^"]+)"[ \t]*$', re.MULTILINE
+)
 
 
 class InstallError(RuntimeError):
@@ -60,6 +65,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         action="store_true",
         help="report changes without copying or removing anything",
     )
+    parser.add_argument(
+        "--no-agents",
+        action="store_true",
+        help="do not install standard custom agents",
+    )
     return parser.parse_args(argv)
 
 
@@ -72,6 +82,52 @@ def parse_skill_selection(values: Sequence[str]) -> list[str]:
                 raise InstallError("--skill requires comma-separated skill names")
             selected.append(name)
     return sorted(set(selected))
+
+
+def read_agent_name(path: Path) -> str:
+    """Read and validate the name of a standard custom agent file."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise InstallError(f"cannot read custom agent {path}: {exc}") from exc
+    match = AGENT_NAME_PATTERN.search(text)
+    if match is None:
+        raise InstallError(f"{path}: custom agent is missing a top-level name")
+    name = match.group(1).strip()
+    if not name:
+        raise InstallError(f"{path}: custom agent name is empty")
+    if name != path.stem:
+        raise InstallError(
+            f"{path}: custom agent name {name!r} must match the filename {path.stem!r}"
+        )
+    return name
+
+
+def discover_agents(packages: dict[str, Path], selected: list[str]) -> dict[str, Path]:
+    """Collect standard custom agents shipped by the selected packages."""
+    agents: dict[str, Path] = {}
+    for package_name in selected:
+        agent_dir = packages[package_name] / "agents"
+        if not agent_dir.is_dir():
+            continue
+        for path in sorted(agent_dir.glob(f"*{AGENT_SUFFIX}")):
+            if not path.is_file() or path.name.startswith("."):
+                continue
+            name = read_agent_name(path)
+            if name in agents:
+                raise InstallError(
+                    f"duplicate standard agent {name!r}: {agents[name]} and {path}"
+                )
+            agents[name] = path
+    return agents
+
+
+def agent_target_dir(target_dir: Path) -> Path:
+    return target_dir.parent / "agents"
+
+
+def agent_destination(target_dir: Path, name: str) -> Path:
+    return agent_target_dir(target_dir) / f"{name}{AGENT_SUFFIX}"
 
 
 def load_module(path: Path, module_name: str):
@@ -110,7 +166,9 @@ def discover_packages(skills_dir: Path) -> dict[str, Path]:
 def validate_dependencies(
     root: Path, packages: dict[str, Path], selected: list[str]
 ) -> None:
-    checker = load_module(root / "scripts" / "check-dependencies.py", "skill_dependencies")
+    checker = load_module(
+        root / "scripts" / "check-dependencies.py", "skill_dependencies"
+    )
     try:
         registry = checker.load_skill_metadata(root)
     except checker.SkillMetadataError as exc:
@@ -130,7 +188,9 @@ def validate_dependencies(
             details.append("metadata without packages: " + ", ".join(missing_packages))
         if unregistered:
             details.append("packages without metadata: " + ", ".join(unregistered))
-        raise InstallError("skill metadata and packages disagree:\n- " + "\n- ".join(details))
+        raise InstallError(
+            "skill metadata and packages disagree:\n- " + "\n- ".join(details)
+        )
 
     warnings = 0
     for name in selected:
@@ -195,6 +255,7 @@ def replace_package(staged: Path, destination: Path) -> bool:
 def install(
     packages: dict[str, Path],
     selected: list[str],
+    agents: dict[str, Path],
     target_dir: Path,
     dry_run: bool,
 ) -> int:
@@ -203,14 +264,25 @@ def install(
 
     print(f"Source: {Path(__file__).resolve().parent.parent / 'skills'}")
     print(f"Target: {target_dir}")
+    if agents:
+        print(f"Agents: {len(agents)} standard agent(s)")
     if dry_run:
         print("Mode:   dry run")
         for name in selected:
             action = "replace" if path_exists(target_dir / name) else "install"
             print(f"would {action:<7} {target_dir / name}")
-        print(
-            f"Summary: {installed} would be installed, {replaced} would be replaced."
-        )
+        for name in sorted(agents):
+            destination = agent_destination(target_dir, name)
+            if not path_exists(destination):
+                print(f"would install agent {destination}")
+            elif (
+                destination.is_file()
+                and destination.read_bytes() == agents[name].read_bytes()
+            ):
+                print(f"would keep    agent {destination} (unchanged)")
+            else:
+                print(f"would replace agent {destination}")
+        print(f"Summary: {installed} would be installed, {replaced} would be replaced.")
         return 0
 
     target_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -220,6 +292,12 @@ def install(
         stage_root = Path(temp)
         for name in selected:
             copy_package(packages[name], stage_root / name)
+        agent_stage: Path | None = None
+        if agents:
+            agent_stage = stage_root / "agents"
+            agent_stage.mkdir()
+            for name, source in sorted(agents.items()):
+                shutil.copy2(source, agent_stage / f"{name}{AGENT_SUFFIX}")
 
         target_dir.mkdir(parents=True, exist_ok=True)
         for name in selected:
@@ -227,6 +305,30 @@ def install(
             existed = replace_package(stage_root / name, destination)
             action = "replace" if existed else "install"
             print(f"{action:<7} {destination}")
+
+        if agent_stage is not None:
+            agent_target = agent_target_dir(target_dir)
+            agent_target.mkdir(parents=True, exist_ok=True)
+            agent_installed = 0
+            agent_replaced = 0
+            for name in sorted(agents):
+                staged = agent_stage / f"{name}{AGENT_SUFFIX}"
+                destination = agent_destination(target_dir, name)
+                if path_exists(destination):
+                    if (
+                        destination.is_file()
+                        and destination.read_bytes() == staged.read_bytes()
+                    ):
+                        print(f"unchanged {destination}")
+                        continue
+                    staged.replace(destination)
+                    print(f"replace {destination}")
+                    agent_replaced += 1
+                else:
+                    shutil.move(str(staged), str(destination))
+                    print(f"install {destination}")
+                    agent_installed += 1
+            print(f"Agents: {agent_installed} installed, {agent_replaced} replaced.")
     print(
         f"Summary: {installed} installed, {replaced} replaced, {len(selected)} total."
     )
@@ -243,10 +345,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if unknown:
             raise InstallError("unknown skill(s): " + ", ".join(unknown))
 
+        agents = {} if args.no_agents else discover_agents(packages, selected)
         validate_dependencies(root, packages, selected)
         return install(
             packages,
             selected,
+            agents,
             args.target.expanduser().resolve(),
             args.dry_run,
         )

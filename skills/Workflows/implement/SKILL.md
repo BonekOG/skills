@@ -1,7 +1,6 @@
 ---
 name: implement
 description: "Use when implementing a piece of work based on a spec or a set of tickets."
-compatibility: "Requires git."
 disable-model-invocation: true
 ---
 

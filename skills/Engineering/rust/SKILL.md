@@ -1,7 +1,6 @@
 ---
 name: rust
 description: Use this skill when producing, reviewing, refactoring, debugging, and architecting Rust code. Keep in mind when handling .rs files.
-compatibility: "Requires bash and cargo. The Rust toolchain must include rustfmt, Clippy, and rustdoc."
 allowed-tools: Read Write Edit Glob Grep Bash
 ---
 
