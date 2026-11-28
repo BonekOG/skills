@@ -1,7 +1,6 @@
 ---
 name: diagnosing-bugs
 description: Use when the user says "diagnose" or "debug this", or reports something broken, throwing, failing, or slow; runs a diagnosis loop for hard bugs and performance regressions.
-compatibility: "Requires bash, diff, and grep."
 ---
 
 # Diagnosing Bugs

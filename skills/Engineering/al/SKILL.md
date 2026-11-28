@@ -1,7 +1,6 @@
 ---
 name: al
 description: Use when designing, implementing, reviewing, upgrading, or testing Microsoft Dynamics 365 Business Central AL extensions and customizations, especially for .al files, app.json manifests, and AL objects.
-compatibility: "Requires python3. The bundled permission-set and translation tools use it."
 disable-model-invocation: false
 ---
 

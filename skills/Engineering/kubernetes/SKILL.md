@@ -1,7 +1,6 @@
 ---
 name: kubernetes
 description: Use when designing and adapting application code for Kubernetes, creating or reviewing manifests and delivery configuration, diagnosing workloads, and safely operating live clusters.
-compatibility: "Requires kubectl."
 disable-model-invocation: false
 ---
 

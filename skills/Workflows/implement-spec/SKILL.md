@@ -1,7 +1,6 @@
 ---
 name: implement-spec
 description: "Use when implementing the result of /to-spec and /to-tickets in code."
-compatibility: "Requires git."
 disable-model-invocation: true
 ---
 
