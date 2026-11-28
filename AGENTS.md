@@ -16,9 +16,12 @@ The category folders group packages by audience:
 - `Helper/` holds supporting workflows an agent uses during a session: research,
   prototyping, test-first development, code review, bug diagnosis, domain
   modeling, grilling, PR writing, and interactive wizards.
+- `Productivity/` holds task-oriented automation for everyday work: eBay
+  invoice export, local document printing, and similar operational tools.
 - `Workflows/` holds commands a person invokes deliberately: PR babysitting,
-  handoffs, interviews, implementation and ticket workflows, teaching,
-  architecture improvement, and wayfinding. Most are manual-only.
+  eBay invoice export plus printing, handoffs, interviews, implementation and
+  ticket workflows, teaching, architecture improvement, and wayfinding. Most
+  are manual-only.
 
 Category folders are repository organization only. `scripts/install-skills.py`
 flattens the tree, so every package installs as `<CODEX_HOME>/skills/<skill>`
@@ -43,7 +46,7 @@ the current repository state with `git status`, `git log --oneline -5`, and
 - Never discard, overwrite, or rewrite uncommitted user work.
 - Never commit secrets or generated artifacts such as `__pycache__` or `.DS_Store` files.
 - Do not run destructive commands or reformat unrelated files. Keep each change limited to the assigned work item.
-- Keep packages inside a category folder and keep category folder names as they are: `Engineering`, `Helper`, and `Workflows`.
+- Keep packages inside a category folder and keep category folder names as they are: `Engineering`, `Helper`, `Productivity`, and `Workflows`.
 - Keep frontmatter `name` equal to the package directory name. Renaming a package means renaming its directory and updating its link in `README.md` and its path in this file.
 
 ## Using skills
@@ -136,7 +139,7 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
   stable `version`, and a sorted unique `requires` list. Dependency
   changes without package content changes are covered by the repository version, not by bumping
   every skill version.
-- Never add `SKILL.md` to `skills/`, `skills/Engineering/`, `skills/Helper/`, or `skills/Workflows/`; those are containers, not packages.
+- Never add `SKILL.md` to `skills/`, `skills/Engineering/`, `skills/Helper/`, `skills/Productivity/`, or `skills/Workflows/`; those are containers, not packages.
 - When adding or revising a `description`, write it in third person and begin with a use trigger such as `Use when` or `Use for`; `check-format.py` rejects any other opening. Name relevant file extensions when they help agents recognize when to invoke the skill.
 - Treat `SKILL.md` as the entry point and router. Keep its routing concise and point to the appropriate references.
 - Put detailed guidance in `references/` and load those files only when relevant to the task. Some imported packages keep topic files at the package root instead, such as `LOGIC.md`, `UI.md`, `tests.md`, or `ADR-FORMAT.md`; route to each of them from `SKILL.md` and keep the package's existing pattern. Use `references/` for new packages and substantial rewrites.

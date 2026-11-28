@@ -1,0 +1,4 @@
+interface:
+  display_name: "eBay Invoice Print"
+  short_description: "Export and print paid eBay invoices"
+  default_prompt: "Exportiere alle eBay-Rechnungen und drucke sie."
