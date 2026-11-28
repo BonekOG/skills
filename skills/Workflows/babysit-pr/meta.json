@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "requires": [
     "bash",
     "cat",
@@ -8,6 +8,5 @@
     "git",
     "jq",
     "sed"
-  ],
-  "detail": "The GitHub CLI must be authenticated."
+  ]
 }

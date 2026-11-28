@@ -1,7 +1,7 @@
 ---
 name: swift
 description: Use for implementing, refactoring, reviewing, debugging, testing, architecting, or optimizing Swift/SwiftUI code for Swift and Apple-platform. Keep in mind when handling .swift files.
-compatibility: "Requires bash, dirname, git, python3, and swift. The Swift toolchain must include swift format."
+compatibility: "Requires bash, dirname, git, python3, and swift."
 ---
 
 # Swift Engineering

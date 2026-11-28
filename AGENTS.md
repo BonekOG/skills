@@ -127,7 +127,7 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
   development adds or removes a runtime command. `check-format.py` rejects a missing or invalid
   metadata file, stale `metadata.requires` or `metadata.version`, and any `compatibility` value that
   differs from the canonical text generated from `meta.json`. The file uses `schemaVersion: 1`, a
-  stable `version`, a sorted unique `requires` list, and an optional `detail` string. Dependency
+  stable `version`, and a sorted unique `requires` list. Dependency
   changes without package content changes are covered by the repository version, not by bumping
   every skill version.
 - Never add `SKILL.md` to `skills/`, `skills/Engineering/`, `skills/Helper/`, or `skills/Workflows/`; those are containers, not packages.
