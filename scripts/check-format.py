@@ -32,6 +32,15 @@ YAML_FIELD_PATTERN = re.compile(
     r"^(?P<indent> *)(?P<key>[A-Za-z_][A-Za-z0-9_]*):(?:[ \t]*(?P<value>.*))?$"
 )
 OPENAI_METADATA_FILE = "agents/openai.yaml"
+AGENT_SUFFIX = ".toml"
+AGENT_REQUIRED_FIELDS = ("name", "description", "developer_instructions")
+AGENT_FORBIDDEN_FIELDS = {
+    "sandbox_mode",
+    "approval_policy",
+    "model_provider",
+    "mcp_servers",
+}
+TOML_ASSIGNMENT_PATTERN = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(.*)$")
 REQUIRED_FRONTMATTER = ("name", "description")
 OPTIONAL_FRONTMATTER = (
     "allowed-tools",
@@ -390,6 +399,84 @@ def validate_package_layout(package: Path, root: Path, problems: list[str]) -> N
             )
 
 
+def toml_top_level_fields(text: str) -> dict[str, str]:
+    """Read the top-level scalar fields used by standard custom agents."""
+    fields: dict[str, str] = {}
+    delimiter: str | None = None
+    for line in text.splitlines():
+        if delimiter is not None:
+            if delimiter in line:
+                delimiter = None
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("["):
+            break
+        match = TOML_ASSIGNMENT_PATTERN.match(line)
+        if match is None:
+            continue
+        key, value = match.group(1), match.group(2).strip()
+        fields[key] = value
+        if value.startswith('"""') or value.startswith("'''"):
+            opening = value[:3]
+            if value.count(opening) == 1:
+                delimiter = opening
+    return fields
+
+
+def validate_custom_agents(skill_file: Path, root: Path, problems: list[str]) -> int:
+    """Validate standard custom agents shipped in a package's agents/ directory."""
+    agent_dir = skill_file.parent / "agents"
+    if not agent_dir.is_dir():
+        return 0
+    skill_text = skill_file.read_text(encoding="utf-8", errors="replace")
+    relative_skill = skill_file.relative_to(root).as_posix()
+    checked = 0
+    for path in sorted(agent_dir.glob(f"*{AGENT_SUFFIX}")):
+        if not path.is_file():
+            continue
+        checked += 1
+        relative = path.relative_to(root).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            problems.append(f"{relative}: cannot read standard custom agent: {exc}")
+            continue
+        lines = text.splitlines()
+        fields = toml_top_level_fields(text)
+        for key in AGENT_REQUIRED_FIELDS:
+            if not fields.get(key, "").strip():
+                problems.append(f"{relative}: missing or empty top-level field {key!r}")
+        name = fields.get("name", "").strip().strip('"').strip("'")
+        if name and name != path.stem:
+            problems.append(
+                f"{relative}: name {name!r} must match the filename {path.stem!r}"
+            )
+        for key in sorted(AGENT_FORBIDDEN_FIELDS & fields.keys()):
+            problems.append(
+                f"{relative}: standard custom agents cannot override {key!r}; "
+                "set it on the parent session"
+            )
+        for line in lines:
+            stripped = line.strip()
+            if not stripped.startswith("[") or stripped.startswith("[["):
+                continue
+            table = stripped.strip("[]").split(".", 1)[0].strip()
+            if table in AGENT_FORBIDDEN_FIELDS:
+                problems.append(
+                    f"{relative}: standard custom agents cannot configure "
+                    f"[{table}]; set it on the parent session"
+                )
+        relative_agent = path.relative_to(skill_file.parent).as_posix()
+        if path.name not in skill_text and relative_agent not in skill_text:
+            problems.append(
+                f"{relative}: standard custom agent is not mentioned in "
+                f"{relative_skill}"
+            )
+    return checked
+
+
 def validate_dependency_metadata(
     skills: list[Path], root: Path, problems: list[str]
 ) -> None:
@@ -619,6 +706,7 @@ def main() -> int:
     checked_links = 0
     checked_references = 0
     checked_assets = 0
+    checked_agents = 0
     checked_versions = 0
     checked_repository_version = validate_repository_version(root, problems)
     for skill_file in skills:
@@ -626,6 +714,7 @@ def main() -> int:
         skill_frontmatter = validate_frontmatter(skill_file, relative_skill, problems)
         validate_openai_metadata(skill_file, skill_frontmatter, root, problems)
         validate_package_layout(skill_file.parent, root, problems)
+        checked_agents += validate_custom_agents(skill_file, root, problems)
         checked_versions += 1
         skill_text = skill_file.read_text(encoding="utf-8", errors="replace")
         references_dir = skill_file.parent / "references"
@@ -673,7 +762,8 @@ def main() -> int:
     print(
         f"Checked {len(skills)} skill files, {len(markdown_files)} Markdown files, "
         f"{checked_links} inline links, {checked_references} reference files, and "
-        f"{checked_assets} bundled assets, plus {checked_versions} skill versions"
+        f"{checked_assets} bundled assets, {checked_agents} standard agent(s), plus "
+        f"{checked_versions} skill versions"
         f" and {'one repository version' if checked_repository_version else 'no valid repository version'}."
     )
     if problems:

@@ -3,7 +3,8 @@
 ## What this repository is
 
 This repository is a collection of skill packages for Codex and
-other agents. Packages live at `skills/<category>/<skill>/`. The `skills/`
+other agents, plus optional standard custom agents that ship with a package.
+Packages live at `skills/<category>/<skill>/`. The `skills/`
 directory and the category folders are containers without `SKILL.md`; every
 directory below them that contains a `SKILL.md` is one skill package. There is
 no application source code and no build system at the repository root.
@@ -15,7 +16,7 @@ The category folders group packages by audience:
   Dynamics NAV, C++, Kubernetes, Rust, Swift, and Terraform.
 - `Helper/` holds supporting workflows an agent uses during a session: research,
   prototyping, test-first development, code review, bug diagnosis, domain
-  modeling, grilling, PR writing, and interactive wizards.
+  modeling, grilling, orchestration, PR writing, and interactive wizards.
 - `Workflows/` holds commands a person invokes deliberately: PR babysitting,
   handoffs, interviews, implementation and ticket workflows, teaching,
   architecture improvement, and wayfinding. Most are manual-only.
@@ -99,6 +100,12 @@ stages all copies before changing the target, and skips `.DS_Store`,
 `__pycache__`, and compiled Python files while copying. Unrelated skills in the
 target directory stay untouched.
 
+A package may also ship standard custom agents as `agents/*.toml`. The
+installer stages them with the selected packages and installs them as
+`${CODEX_HOME:-$HOME/.codex}/agents/<name>.toml`. With `--target DIR`, it uses
+the sibling `DIR/../agents`. An agent file with the same name is replaced, and
+an identical file is left unchanged. Pass `--no-agents` to install only skills.
+
 Before copying, the installer calls `scripts/check-dependencies.py` for the
 selected packages. Invalid or missing `meta.json` files abort
 installation before the target is changed. Missing runtime commands are
@@ -132,6 +139,7 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
   `interface.short_description` must be non-empty; `interface.default_prompt` is optional. If
   either `policy.allow_implicit_invocation` or frontmatter `disable-model-invocation` is present,
   both are required and must be inverse.
+- Optional `agents/*.toml` files are standard custom-agent definitions, not skill UI metadata. Each must define non-empty `name`, `description`, and `developer_instructions`, use a filename equal to `name`, be mentioned in `SKILL.md`, and leave sandbox, approval policy, provider, and MCP settings to the parent session. Agent names must be unique across the repository. `check-format.py` enforces this format, and `scripts/install-skills.py` installs the files under `${CODEX_HOME:-$HOME/.codex}/agents`.
 - Keep each skill's runnable tooling with that skill. Optional `scripts/` and `templates/` must be runnable or directly usable, documented, and portable, and every file in them must be named in the package's `SKILL.md`; `check-format.py` rejects an unreferenced file. Document runnable tooling's expected working directory, prerequisites, exit codes, and whether a clean run is a verdict.
 - Keep Markdown tables well-formed and every relative Markdown link pointed at a real repository path.
 
@@ -156,7 +164,7 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
    initial version, and the exact `requires` list for the skill.
 4. Make `SKILL.md` the concise entry point and router. Include an instruction to load only what the task needs.
 5. Add `references/` only when detailed guidance needs separate files. Name each reference by topic and route to it from `SKILL.md`.
-6. Add `agents/openai.yaml`, scripts, or templates only when useful; follow the format contract above.
+6. Add `agents/openai.yaml`, optional standard custom agents under `agents/*.toml`, scripts, or templates only when useful; follow the format contract above.
 7. Create or update the skill's row in the matching table in `README.md` and update the layout section in this `AGENTS.md`.
 8. Run the release-aware validation commands below and report exactly what you checked.
 

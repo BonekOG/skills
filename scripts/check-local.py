@@ -90,6 +90,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         for command in commands:
             run(command)
+        agent_sources = sorted(
+            path
+            for path in (ROOT / "skills").rglob("*.toml")
+            if path.parent.name == "agents"
+        )
+        if agent_sources:
+            agent_target = target.parent / "agents"
+            missing = [
+                path.name
+                for path in agent_sources
+                if not (agent_target / path.name).is_file()
+            ]
+            if missing:
+                print(
+                    "error: installer did not install standard agent(s): "
+                    + ", ".join(missing),
+                    file=sys.stderr,
+                )
+                return 1
+            print(f"Standard agents installed: {len(agent_sources)}")
     print("All local CI checks passed.")
     return 0
 
