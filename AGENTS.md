@@ -99,6 +99,12 @@ stages all copies before changing the target, and skips `.DS_Store`,
 `__pycache__`, and compiled Python files while copying. Unrelated skills in the
 target directory stay untouched.
 
+After copying a package, the installer runs that package's
+`scripts/post_install.py` hook when the file exists. Hooks see `SKILL_DIR` and
+receive `--non-interactive` when the installer has no terminal. A failing or
+missing configuration is reported as a warning and never undoes the copy;
+`--skip-post-install` turns hooks off entirely.
+
 Before copying, the installer calls `scripts/check-dependencies.py` for the
 selected packages. Invalid or missing `meta.json` files abort
 installation before the target is changed. Missing runtime commands are
@@ -141,7 +147,7 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
   `interface.short_description` must be non-empty; `interface.default_prompt` is optional. If
   either `policy.allow_implicit_invocation` or frontmatter `disable-model-invocation` is present,
   both are required and must be inverse.
-- Keep each skill's runnable tooling with that skill. Optional `scripts/` and `templates/` must be runnable or directly usable, documented, and portable, and every file in them must be named in the package's `SKILL.md`; `check-format.py` rejects an unreferenced file. Document runnable tooling's expected working directory, prerequisites, exit codes, and whether a clean run is a verdict.
+- Keep each skill's runnable tooling with that skill. Optional `scripts/` and `templates/` must be runnable or directly usable, documented, and portable. Every file directly in `templates/` must be named in the package's `SKILL.md`, and files directly in `scripts/` must be named so the entry points stay discoverable; modules inside a bundled package are implementation detail and need no mention. `check-format.py` rejects an unreferenced template or top-level script. Document runnable tooling's expected working directory, prerequisites, exit codes, and whether a clean run is a verdict.
 - Keep Markdown tables well-formed and every relative Markdown link pointed at a real repository path.
 
 ## Working on an existing skill
@@ -208,7 +214,8 @@ in `meta.json` and the root `VERSION`, metadata completeness, canonical
 `compatibility` values, agent metadata fields, invocation-policy consistency,
 relative Markdown links in the repository, and that every file in a
 `references/`, `scripts/`, or `templates/` directory is mentioned in its
-`SKILL.md`. It locates the repository root from its own path, so it runs from
+`SKILL.md`; modules inside a bundled package below `scripts/` are covered by
+the entry point the skill documents. It locates the repository root from its own path, so it runs from
 any directory. The history-aware version check is `release.py check --base`.
 
 Compare the branch against its target branch when running the underlying checks
