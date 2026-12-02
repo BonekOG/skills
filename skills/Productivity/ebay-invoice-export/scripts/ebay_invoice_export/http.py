@@ -54,8 +54,8 @@ def request(
                 time.sleep(2**attempt)
                 continue
             raise ProviderHttpError(
-                exc.code,
                 f"HTTP {exc.code} bei {urllib.parse.urlsplit(url).path}",
+                exc.code,
             ) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last_error = exc

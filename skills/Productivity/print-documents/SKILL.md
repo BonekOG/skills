@@ -3,9 +3,11 @@ name: print-documents
 description: Use when printing PDFs or other documents from one local directory through a named local printer, with dry-run, filtering, and resumable print status.
 ---
 
-# Print Documents
+## Privacy Boundary
 
-Send the matching documents in one directory to a local printer. The default is a non-recursive batch of PDF files at the directory's top level.
+Treat document names and contents as private. Do not open, read, grep, render,
+OCR, or summarize the files. Run only the documented script commands and use
+their aggregate output; never inspect the directory to learn document names.
 
 ## Inspect First
 
@@ -14,7 +16,7 @@ python3 "<skill-dir>/scripts/print_documents.py" \
   --directory "/absolute/path/to/documents" \
   --printer "Printer Name" \
   --dry-run \
-  --json
+  --summary-json
 ```
 
 `--extensions pdf,png` selects several file types. `--recursive` includes subdirectories. Hidden files and symlinks are skipped.
@@ -25,7 +27,7 @@ python3 "<skill-dir>/scripts/print_documents.py" \
 python3 "<skill-dir>/scripts/print_documents.py" \
   --directory "/absolute/path/to/documents" \
   --printer "Printer Name" \
-  --json
+  --summary-json
 ```
 
 The default command is `lp -d {printer} {file}`. Without `--printer`, it uses `lp {file}` and the system default printer.
@@ -36,7 +38,7 @@ Use a custom command when CUPS is not available:
 python3 "<skill-dir>/scripts/print_documents.py" \
   --directory "/absolute/path/to/documents" \
   --command "/path/to/print-command --document {file}" \
-  --json
+  --summary-json
 ```
 
 The template is split into arguments and executed without a shell. An explicit `--printer` requires `{printer}` in the custom template.
@@ -59,4 +61,8 @@ A clean run is exit 0 with `ok: true` and `failed: 0`. Exit 0 means the print co
 
 ## Reporting
 
-Report the exact directory, printer, selected count, printed count, already-printed count, failures, and input file hashes from the JSON result. Do not retry a whole batch after a partial failure; rerun the same directory so successful document hashes are skipped.
+Report only the aggregate `directory`, `printer`, `count`, `printed`,
+`already_printed`/skipped and `failed` values returned by `--summary-json`.
+Never report document names, relative paths, hashes, provider output or stderr,
+and do not open the documents. Do not retry a whole batch after a partial
+failure; rerun the same directory so successful documents are skipped.

@@ -1,5 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "0.1.0",
-  "requires": []
+  "version": "0.1.2",
+  "requires": [
+    "python3"
+  ]
 }

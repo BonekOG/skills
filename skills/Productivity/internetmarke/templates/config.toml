@@ -1,0 +1,7 @@
+# Configuration for the Internetmarke skill.
+# Create it with: internetmarke.py setup
+# Credentials belong in the .env file next to this file.
+
+[storage]
+data_dir = "~/.local/share/internetmarke"
+output_dir = "~/Documents/Briefmarken"

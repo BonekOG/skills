@@ -17,11 +17,12 @@ The category folders group packages by audience:
   prototyping, test-first development, code review, bug diagnosis, domain
   modeling, grilling, PR writing, and interactive wizards.
 - `Productivity/` holds task-oriented automation for everyday work: eBay
-  invoice export, local document printing, and similar operational tools.
+  invoice export, Deutsche Post Internetmarke stamp sheets, local document
+  printing, and similar operational tools.
 - `Workflows/` holds commands a person invokes deliberately: PR babysitting,
-  eBay invoice export plus printing, handoffs, interviews, implementation and
-  ticket workflows, teaching, architecture improvement, and wayfinding. Most
-  are manual-only.
+  eBay invoice export plus stamp purchase and printing, handoffs, interviews,
+  implementation and ticket workflows, teaching, architecture improvement, and
+  wayfinding. Most are manual-only.
 
 Category folders are repository organization only. `scripts/install-skills.py`
 flattens the tree, so every package installs as `<CODEX_HOME>/skills/<skill>`

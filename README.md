@@ -52,6 +52,7 @@ root/
     │
     ├── Productivity/
     │   ├── ebay-invoice-export/
+    │   ├── internetmarke/
     │   └── print-documents/
     │
     └── Workflows/
@@ -88,42 +89,43 @@ root/
 
 ### Helper
 
-| Skill                                                               | When it applies                                                                                    |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| [`code-review`](skills/Helper/code-review/SKILL.md)                 | Reviewing a branch, PR, or work-in-progress against coding standards and the originating spec      |
-| [`codebase-design`](skills/Helper/codebase-design/SKILL.md)         | Designing module interfaces, finding deepening opportunities, and choosing seams                   |
-| [`diagnosing-bugs`](skills/Helper/diagnosing-bugs/SKILL.md)         | Hard bugs and performance regressions that need a structured diagnosis loop                        |
-| [`domain-modeling`](skills/Helper/domain-modeling/SKILL.md)         | Glossary work, ADRs, and sharpening project terminology                                            |
-| [`grilling`](skills/Helper/grilling/SKILL.md)                       | Stress-testing a plan, decision, or idea                                                           |
-| [`pr`](skills/Helper/pr/SKILL.md)                                   | Writing a PR body that is fast to review                                                           |
-| [`prototype`](skills/Helper/prototype/SKILL.md)                     | Checking whether a state model, logic idea, or UI direction feels right                            |
-| [`research`](skills/Helper/research/SKILL.md)                       | Gathering docs or API facts and capturing findings as Markdown                                     |
-| [`tdd`](skills/Helper/tdd/SKILL.md)                                 | Red-green-refactor work, bug fixes, and integration tests                                          |
-| [`wizard`](skills/Helper/wizard/SKILL.md)                           | Credentials, third-party dashboards, one-off migrations, and other steps only a person can perform |
+| Skill                                                       | When it applies                                                                                    |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [`code-review`](skills/Helper/code-review/SKILL.md)         | Reviewing a branch, PR, or work-in-progress against coding standards and the originating spec      |
+| [`codebase-design`](skills/Helper/codebase-design/SKILL.md) | Designing module interfaces, finding deepening opportunities, and choosing seams                   |
+| [`diagnosing-bugs`](skills/Helper/diagnosing-bugs/SKILL.md) | Hard bugs and performance regressions that need a structured diagnosis loop                        |
+| [`domain-modeling`](skills/Helper/domain-modeling/SKILL.md) | Glossary work, ADRs, and sharpening project terminology                                            |
+| [`grilling`](skills/Helper/grilling/SKILL.md)               | Stress-testing a plan, decision, or idea                                                           |
+| [`pr`](skills/Helper/pr/SKILL.md)                           | Writing a PR body that is fast to review                                                           |
+| [`prototype`](skills/Helper/prototype/SKILL.md)             | Checking whether a state model, logic idea, or UI direction feels right                            |
+| [`research`](skills/Helper/research/SKILL.md)               | Gathering docs or API facts and capturing findings as Markdown                                     |
+| [`tdd`](skills/Helper/tdd/SKILL.md)                         | Red-green-refactor work, bug fixes, and integration tests                                          |
+| [`wizard`](skills/Helper/wizard/SKILL.md)                   | Credentials, third-party dashboards, one-off migrations, and other steps only a person can perform |
 
 ### Productivity
 
-| Skill                                                                     | When it applies                                                                        |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| [`ebay-invoice-export`](skills/Productivity/ebay-invoice-export/SKILL.md) | Invoice PDFs for paid, not-yet-shipped eBay orders in a fresh directory; run by the print workflow |
-| [`print-documents`](skills/Productivity/print-documents/SKILL.md)         | Printing PDFs or other documents from a local directory through a named printer        |
+| Skill                                                                     | When it applies                                                                                                                            |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`ebay-invoice-export`](skills/Productivity/ebay-invoice-export/SKILL.md) | Invoice PDFs and the matching Internetmarke job for paid, not-yet-shipped eBay orders; can buy the stamps and is run by the print workflow |
+| [`internetmarke`](skills/Productivity/internetmarke/SKILL.md)             | Buying Deutsche Post Großbrief stamp sheet PDFs from one JSON job, never printing                                                          |
+| [`print-documents`](skills/Productivity/print-documents/SKILL.md)         | Printing PDFs or other documents from a local directory through a named printer                                                            |
 
 ### Workflows
 
-| Skill                                                                                      | When it applies                                                                   |
-| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| [`babysit-pr`](skills/Workflows/babysit-pr/SKILL.md)                                       | Watching a GitHub PR through review rounds and closing bot findings               |
-| [`ebay-invoice-print`](skills/Workflows/ebay-invoice-print/SKILL.md)                       | A plain request for eBay invoices: export, then print the invoices of the current date |
-| [`grill-me`](skills/Workflows/grill-me/SKILL.md)                                           | A relentless interview to sharpen a plan or design                                |
-| [`grill-with-docs`](skills/Workflows/grill-with-docs/SKILL.md)                             | The same interview, recording ADRs and glossary entries as decisions land         |
-| [`handoff`](skills/Workflows/handoff/SKILL.md)                                             | Compacting a conversation for another agent to continue                           |
-| [`implement`](skills/Workflows/implement/SKILL.md)                                         | Building a piece of work from a spec or tickets                                   |
-| [`implement-spec`](skills/Workflows/implement-spec/SKILL.md)                               | Building the result of `to-spec` and `to-tickets` in code                         |
-| [`improve-codebase-architecture`](skills/Workflows/improve-codebase-architecture/SKILL.md) | Scanning a codebase for deepening opportunities and reviewing candidates visually |
-| [`teach`](skills/Workflows/teach/SKILL.md)                                                 | Teaching a concept or skill inside the workspace                                  |
-| [`to-spec`](skills/Workflows/to-spec/SKILL.md)                                             | Turning an existing conversation into a published spec                            |
-| [`to-tickets`](skills/Workflows/to-tickets/SKILL.md)                                       | Splitting a plan or spec into tracer-bullet tickets                               |
-| [`wayfinder`](skills/Workflows/wayfinder/SKILL.md)                                         | Planning work larger than one agent session as a map of decision tickets          |
+| Skill                                                                                      | When it applies                                                                                      |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| [`babysit-pr`](skills/Workflows/babysit-pr/SKILL.md)                                       | Watching a GitHub PR through review rounds and closing bot findings                                  |
+| [`ebay-invoice-print`](skills/Workflows/ebay-invoice-print/SKILL.md)                       | A plain request for eBay invoices: export, buy matching stamps, then print invoices and stamp sheets |
+| [`grill-me`](skills/Workflows/grill-me/SKILL.md)                                           | A relentless interview to sharpen a plan or design                                                   |
+| [`grill-with-docs`](skills/Workflows/grill-with-docs/SKILL.md)                             | The same interview, recording ADRs and glossary entries as decisions land                            |
+| [`handoff`](skills/Workflows/handoff/SKILL.md)                                             | Compacting a conversation for another agent to continue                                              |
+| [`implement`](skills/Workflows/implement/SKILL.md)                                         | Building a piece of work from a spec or tickets                                                      |
+| [`implement-spec`](skills/Workflows/implement-spec/SKILL.md)                               | Building the result of `to-spec` and `to-tickets` in code                                            |
+| [`improve-codebase-architecture`](skills/Workflows/improve-codebase-architecture/SKILL.md) | Scanning a codebase for deepening opportunities and reviewing candidates visually                    |
+| [`teach`](skills/Workflows/teach/SKILL.md)                                                 | Teaching a concept or skill inside the workspace                                                     |
+| [`to-spec`](skills/Workflows/to-spec/SKILL.md)                                             | Turning an existing conversation into a published spec                                               |
+| [`to-tickets`](skills/Workflows/to-tickets/SKILL.md)                                       | Splitting a plan or spec into tracer-bullet tickets                                                  |
+| [`wayfinder`](skills/Workflows/wayfinder/SKILL.md)                                         | Planning work larger than one agent session as a map of decision tickets                             |
 
 ## Maintainers
 

@@ -5,8 +5,6 @@ compatibility: "Requires bash, cat, gh, git, jq, and sed."
 disable-model-invocation: true
 ---
 
-# Babysit a PR
-
 Carry a GitHub pull request to a reviewed, merge-ready state. Each push starts another review round
 and can expose adjacent findings. Verify every finding against the current code, fix blockers, and
 close every in-scope review loop in writing.

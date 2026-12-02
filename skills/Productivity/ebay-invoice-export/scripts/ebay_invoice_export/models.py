@@ -37,10 +37,15 @@ class SaleOrder:
     shipping_gross_cents: int
     currency: str
     reported_total_gross_cents: int | None = None
+    discount_gross_cents: int = 0
 
     @property
     def gross_cents(self) -> int:
-        return sum(line.gross_cents for line in self.lines) + self.shipping_gross_cents
+        return (
+            sum(line.gross_cents for line in self.lines)
+            + self.shipping_gross_cents
+            + self.discount_gross_cents
+        )
 
 
 def utc_now() -> datetime:
@@ -146,6 +151,20 @@ def build_invoice_payload(
                 "quantity": 1,
                 "unit_gross_cents": order.shipping_gross_cents,
                 "gross_cents": order.shipping_gross_cents,
+                "tax_rate_bp": rate,
+                "net_cents": net,
+                "tax_cents": tax,
+            }
+        )
+    if order.discount_gross_cents:
+        net, tax = tax_from_gross(order.discount_gross_cents, rate)
+        lines.append(
+            {
+                "position": len(lines) + 1,
+                "description": "Rabatt",
+                "quantity": 1,
+                "unit_gross_cents": order.discount_gross_cents,
+                "gross_cents": order.discount_gross_cents,
                 "tax_rate_bp": rate,
                 "net_cents": net,
                 "tax_cents": tax,

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Internetmarke"
+  short_description: "Buy Großbrief stamp PDFs from a JSON job"
+  default_prompt: "Buy the Großbrief stamps in this JSON job and download the PDF sheet."

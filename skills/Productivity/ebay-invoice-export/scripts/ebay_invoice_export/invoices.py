@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,6 +17,70 @@ from .models import build_invoice_payload, utc_now
 from .pdf import render_invoice
 
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+STAMP_JOB_NAME = "internetmarke-job.json"
+
+
+def _address_dict(address) -> dict[str, str]:
+    return {
+        "name": address.name,
+        "street": address.street,
+        "postal_code": address.postal_code,
+        "city": address.city,
+        "country": address.country,
+    }
+
+
+def write_stamp_job(
+    output_dir: Path,
+    seller,
+    created: list[dict[str, Any]],
+) -> Path:
+    """Write the Internetmarke job template for the stamp step."""
+    path = output_dir / STAMP_JOB_NAME
+    payload = {
+        "sender": {
+            "name": seller.name,
+            "street": seller.street,
+            "postal_code": seller.postal_code,
+            "city": seller.city,
+            "country": seller.country,
+        },
+        "recipients": [
+            {
+                "name": item["buyer_address"]["name"],
+                "street": item["buyer_address"]["street"],
+                "postal_code": item["buyer_address"]["postal_code"],
+                "city": item["buyer_address"]["city"],
+                "country": item["buyer_address"]["country"],
+                "reference": " / ".join(
+                    part
+                    for part in (
+                        f"Rechnung {item['invoice_number']}"
+                        if item["invoice_number"]
+                        else "",
+                        f"Bestellung {item['order_id']}" if item["order_id"] else "",
+                    )
+                    if part
+                )
+                or item["file"],
+            }
+            for item in created
+        ],
+    }
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        raise
+    return path
 
 
 def run_directory(root: Path, now: datetime) -> Path:
@@ -59,9 +125,10 @@ def export(
     eligible.sort(key=lambda order: (order.created_at, order.order_id))
 
     output_dir = run_directory(config.output_root, now)
-    created: list[dict[str, str]] = []
+    created: list[dict[str, Any]] = []
     existing: list[dict[str, str]] = []
     errors: list[dict[str, str]] = []
+    stamp_job: Path | None = None
 
     if not dry_run:
         output_dir.mkdir(parents=True, exist_ok=False)
@@ -107,10 +174,22 @@ def export(
                 "invoice_number": number,
                 "file": name,
                 "buyer": order.buyer.name,
+                "buyer_address": _address_dict(order.buyer),
                 "gross": f"{order.gross_cents / 100:.2f}",
             }
         )
-        log(f"{number}: {order.order_id} {order.buyer.name}")
+        log("Invoice PDF created")
+
+    if not dry_run and created:
+        try:
+            stamp_job = write_stamp_job(output_dir, config.seller, created)
+        except OSError as exc:
+            errors.append(
+                {
+                    "order_id": "",
+                    "message": f"Internetmarke-Job nicht schreibbar: {exc}",
+                }
+            )
 
     if not dry_run and not created:
         try:
@@ -125,6 +204,7 @@ def export(
         "output_dir": str(output_dir) if output_dir else None,
         "lookback_days": lookback_days,
         "fetched": len(raw_orders),
+        "stamp_job": str(stamp_job) if stamp_job else None,
         "created": created,
         "existing": existing,
         "skipped": skipped,

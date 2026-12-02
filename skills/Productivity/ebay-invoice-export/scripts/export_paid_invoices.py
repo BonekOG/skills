@@ -5,8 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from ebay_invoice_export import auth
@@ -18,11 +22,21 @@ from ebay_invoice_export.config import (
 )
 from ebay_invoice_export.errors import ConfigError
 from ebay_invoice_export.invoices import export
+from ebay_invoice_export.stamps import run as run_stamps
 
 EXIT_OK = 0
 EXIT_CONFIG = 2
 EXIT_PARTIAL = 3
+EXIT_UNKNOWN = 4
 EXIT_INTERNAL = 6
+
+
+def _default_internetmarke_script() -> str:
+    skill = os.environ.get("INTERNETMARKE_SKILL")
+    if skill:
+        return str(Path(skill).expanduser() / "scripts" / "internetmarke.py")
+    root = Path(os.environ.get("CODEX_HOME", "~/.codex")).expanduser()
+    return str(root / "skills" / "internetmarke" / "scripts" / "internetmarke.py")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -41,8 +55,109 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--login-port", type=int, default=auth.DEFAULT_PORT)
     parser.add_argument("--login-http", action="store_true", help="listen on http instead of https")
     parser.add_argument("--no-authorize", action="store_true", help="never start the login automatically")
-    parser.add_argument("--json", action="store_true", help="emit one JSON object")
+    parser.add_argument(
+        "--buy-stamps",
+        action="store_true",
+        help="buy Internetmarke stamps for the exported invoices",
+    )
+    parser.add_argument(
+        "--internetmarke-script",
+        default=_default_internetmarke_script(),
+        help="path to internetmarke.py",
+    )
+    parser.add_argument(
+        "--stamp-work-dir",
+        default="",
+        help="directory for generated stamp jobs; defaults to a temp directory",
+    )
+    parser.add_argument(
+        "--mock-stamps",
+        action="store_true",
+        help="rehearse stamp purchases without buying at DHL",
+    )
+    parser.add_argument(
+        "--summary-json",
+        action="store_true",
+        help="emit a privacy-safe aggregate JSON object",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="emit aggregate JSON (alias for --summary-json)",
+    )
+    parser.add_argument(
+        "--debug-json",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     return parser
+
+
+def _count(value: Any) -> int:
+    return len(value) if isinstance(value, (dict, list)) else 0
+
+
+def _paths(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if isinstance(item, str)]
+
+
+def _summary_payload(payload: dict[str, Any], exit_code: int) -> dict[str, Any]:
+    stamp_payload = payload.get("stamps")
+    stamps: dict[str, Any] | None = None
+    if isinstance(stamp_payload, dict):
+        stamps = {
+            "ok": bool(stamp_payload.get("ok")),
+            "job_count": _count(stamp_payload.get("jobs")),
+            "purchased_eur": str(stamp_payload.get("purchased_eur") or "0.00"),
+            "stamp_dirs": _paths(stamp_payload.get("stamp_dirs")),
+            "warning_count": _count(stamp_payload.get("warnings")),
+            "skipped_count": _count(stamp_payload.get("skipped")),
+        }
+    output_dir = payload.get("output_dir")
+    return {
+        "ok": bool(payload.get("ok")),
+        "exit_code": exit_code,
+        "dry_run": bool(payload.get("dry_run", False)),
+        "created_count": _count(payload.get("created")),
+        "existing_count": _count(payload.get("existing")),
+        "skipped_count": _count(payload.get("skipped")),
+        "error_count": _count(payload.get("errors")),
+        "output_dir": str(output_dir) if output_dir else None,
+        "dirs": _paths(payload.get("dirs")),
+        "stamps": stamps,
+    }
+
+
+def _emit_summary(payload: dict[str, Any], exit_code: int, json_mode: bool) -> None:
+    summary = _summary_payload(payload, exit_code)
+    if json_mode:
+        print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
+        return
+    print(f"ok: {str(summary['ok']).lower()}")
+    print(f"exit_code: {summary['exit_code']}")
+    print(f"dry_run: {str(summary['dry_run']).lower()}")
+    print(
+        f"invoices: created={summary['created_count']}, "
+        f"existing={summary['existing_count']}, "
+        f"skipped={summary['skipped_count']}, "
+        f"errors={summary['error_count']}"
+    )
+    if summary["output_dir"]:
+        print(f"output_dir: {summary['output_dir']}")
+    for directory in summary["dirs"]:
+        print(f"dir: {directory}")
+    stamps = summary["stamps"]
+    if stamps is not None:
+        print(
+            f"stamps: jobs={stamps['job_count']}, "
+            f"purchased_eur={stamps['purchased_eur']}, "
+            f"warnings={stamps['warning_count']}, "
+            f"skipped={stamps['skipped_count']}"
+        )
+        for directory in stamps["stamp_dirs"]:
+            print(f"stamp_dir: {directory}")
 
 
 def _emit(payload: dict[str, Any], json_mode: bool) -> None:
@@ -73,10 +188,23 @@ def _emit(payload: dict[str, Any], json_mode: bool) -> None:
         print(f"  {item['invoice_number']}  {item['order_id']}  {item.get('buyer', '')}")
     for item in payload.get("errors", []):
         print(f"ERROR {item.get('order_id', '')}: {item.get('message', '')}")
+    stamps = payload.get("stamps")
+    if isinstance(stamps, dict):
+        jobs = stamps.get("jobs") or []
+        print(
+            f"stamps: {len(jobs)} job(s), "
+            f"{stamps.get('purchased_eur', '0.00')} EUR newly bought"
+        )
+        for warning in stamps.get("warnings", []):
+            print(f"STAMP WARNING {warning.get('directory', '')}: {warning.get('reason', '')}")
+        for item in stamps.get("skipped", []):
+            print(f"STAMP SKIPPED {item.get('reference', '')}: {item.get('reason', '')}")
 
 
 def _log(json_mode: bool):
-    return lambda message: print(message, file=sys.stderr) if json_mode else print(message)
+    if json_mode:
+        return lambda message: print(message, file=sys.stderr)
+    return lambda message: None
 
 
 def _probe(data_dir: Path) -> None:
@@ -87,6 +215,48 @@ def _probe(data_dir: Path) -> None:
         probe.unlink()
     except OSError as exc:
         raise ConfigError(f"Zustandsverzeichnis nicht beschreibbar: {exc}") from exc
+
+
+def _stamp_directories(config, result: dict[str, Any]) -> list[Path]:
+    created = result.get("created") or []
+    if created:
+        output_dir = str(result.get("output_dir") or "").strip()
+        return [Path(output_dir)] if output_dir else []
+    prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return sorted(
+        (path for path in config.output_root.glob(f"{prefix}_*") if path.is_dir()),
+        key=lambda path: path.name,
+    )
+
+
+def _buy_stamps(config, result: dict[str, Any], args) -> tuple[dict[str, Any], int]:
+    directories = _stamp_directories(config, result)
+    result["dirs"] = [str(path) for path in directories]
+    if not directories:
+        return {
+            "ok": True,
+            "jobs": [],
+            "skipped": [],
+            "warnings": [],
+            "stamp_dirs": [],
+            "message": "Keine Rechnungen für den aktuellen Tag",
+        }, EXIT_OK
+    work_dir = (
+        Path(args.stamp_work_dir).expanduser()
+        if args.stamp_work_dir
+        else Path(tempfile.mkdtemp(prefix="ebay-stamps-"))
+    )
+    return run_stamps(
+        SimpleNamespace(
+            directory=[str(path) for path in directories],
+            work_dir=str(work_dir),
+            internetmarke=args.internetmarke_script,
+            stamp_dirs_file="",
+            mock=bool(args.mock_stamps),
+            dry_run=False,
+            json=True,
+        )
+    )
 
 
 def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
@@ -128,7 +298,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
                 config,
                 port=args.login_port,
                 tls=not args.login_http,
-                echo=_log(args.json),
+                echo=_log(bool(args.debug_json)),
             )
         return payload, EXIT_OK
 
@@ -164,7 +334,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
             config,
             port=args.login_port,
             tls=not args.login_http,
-            echo=_log(args.json),
+            echo=_log(bool(args.debug_json)),
         )
 
     lookback = args.lookback_days or config.ebay.lookback_days
@@ -175,9 +345,17 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         config,
         lookback_days=lookback,
         dry_run=args.dry_run,
-        log=_log(args.json),
+        log=_log(bool(args.debug_json)),
     )
-    return result, EXIT_OK if result["ok"] else EXIT_PARTIAL
+    if not result["ok"]:
+        return result, EXIT_PARTIAL
+    if args.buy_stamps and not args.dry_run:
+        stamp_result, stamp_code = _buy_stamps(config, result, args)
+        result["stamps"] = stamp_result
+        if stamp_code != EXIT_OK:
+            result["ok"] = False
+            return result, stamp_code
+    return result, EXIT_OK
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -190,7 +368,10 @@ def main(argv: list[str] | None = None) -> int:
             payload, code = {"ok": False, "error": str(exc)}, EXIT_CONFIG
         else:
             payload, code = {"ok": False, "error": f"{name}: {exc}"}, EXIT_INTERNAL
-    _emit(payload, args.json)
+    if args.debug_json:
+        _emit(payload, True)
+    else:
+        _emit_summary(payload, code, args.json or args.summary_json)
     return code
 
 

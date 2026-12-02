@@ -9,7 +9,7 @@ street = ""
 postal_code = ""
 city = ""
 country = "DE"
-tax_id = ""
+tax_id = ""      # Steuernummer oder USt-IdNr. — eines von beiden ist Pflicht
 vat_id = ""
 
 # Optional; appear in the invoice footer only when filled.

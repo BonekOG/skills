@@ -1,38 +1,50 @@
 ---
 name: ebay-invoice-export
-description: Use for an eBay invoice export that writes the invoice PDFs for paid, not-yet-shipped seller orders into a new local directory and stops; the ebay-invoice-print workflow runs it as its first step.
+description: Use for an eBay invoice export that writes the invoice PDFs for paid, not-yet-shipped seller orders; the ebay-invoice-print workflow runs it as its first step.
 disable-model-invocation: true
+compatibility: Requires python3.
 ---
 
-# eBay Invoice Export
+## Privacy Boundary
 
-Turns the seller's paid, not-yet-shipped eBay orders into one invoice PDF per order inside a newly created directory, then stops. The normal path is the `ebay-invoice-print` workflow, which reads this file, exports, and prints the new directory in one request; this package never starts on its own.
+Treat configuration, credentials, API payloads, state, generated jobs, logs, and invoice PDFs as private data. Never inspect them with `cat`, `less`, `jq`, `grep`, `python`, an editor, or PDF tools. This includes `config.toml`, `.env`, token stores, `state.json`, Internetmarke job JSON, eBay payloads, and generated invoice or stamp PDFs. Do not quote or repeat names, addresses, email addresses, phone numbers, bank details, order or invoice identifiers, or raw error text in answers.
+
+Use only the script commands documented below. The default, `--summary-json` and `--json` output are deliberately aggregate-only.
+
+## Setup
+
+`--check-config` verifies shop fields, eBay credentials, and the seller login, then exits 2 when setup is incomplete. The files come from `templates/config.toml` and `templates/.env.example`; `--init-config` creates them once without overwriting, and `scripts/post_install.py` does the same during installation.
+
+Required are `shop.name`, `street`, `postal_code`, `city` and either `tax_id` or `vat_id`, because a German invoice needs the seller's name, address and tax identifier. `email`, `phone`, `bank_name`, `iban` and `bic` only fill the footer and can stay empty.
+
+When the login is missing or rejected, the user runs `--login` directly in a terminal; it opens the eBay consent page, waits for the redirect, and stores the token under `<data_dir>/.tokens/`. The listener answers on `https://127.0.0.1:8765/callback` with a self-signed certificate, so the user accepts the browser warning once; `--login-http` uses plain `http`, `--login-port` changes the port, and `--code "<redirect URL>"` takes a code from the address bar. Do not invoke login or code exchange as an agent task and do not request the command output.
 
 ## Run
 
 ```bash
-python3 "<skill-dir>/scripts/export_paid_invoices.py" --json
+python3 "<skill-dir>/scripts/export_paid_invoices.py" --summary-json
 ```
 
-Each run creates `<output-root>/<YYYY-MM-DD_HHMMSS>/` and reports it as `output_dir`. Only orders that are both `PAID` and not shipped (`NOT_STARTED`, `IN_PROGRESS`) become invoices; unpaid, cancelled, refunded, `FULFILLED`, `PARTIALLY_FULFILLED` and unknown states land in `skipped` with a reason. `--dry-run` lists the same selection without writing anything, `--lookback-days` widens the creation-date window, `--output-root` moves the parent directory.
+The result contains only `ok`, `exit_code`, `dry_run`, counts for created, existing, skipped, and failed invoices, `output_dir`, `dirs`, and an optional stamp aggregate. Report those aggregate values only. Each run creates `<output-root>/<YYYY-MM-DD_HHMMSS>/` and reports it as `output_dir`. Only orders that are both `PAID` and not shipped (`NOT_STARTED`, `IN_PROGRESS`) become invoices; other states are counted as skipped. `--dry-run` previews the selection without writing anything, `--lookback-days` widens the creation-date window, and `--output-root` moves the parent directory.
 
-Invoice numbers continue across runs from `<data_dir>/state.json`; an order that was invoiced before is reported under `existing` instead of being written twice. Pass `output_dir` from the result to the print step verbatim.
+Invoice numbers continue across runs from `<data_dir>/state.json`; an order that was invoiced before is counted under `existing` instead of being written twice. Pass `output_dir` from the result to the print step verbatim without opening the PDFs.
 
-## Setup
+`--buy-stamps` optionally buys the matching postage for the exported invoices and adds aggregate values under `stamps`: `ok`, `job_count`, `purchased_eur`, `stamp_dirs`, `warning_count`, and `skipped_count`. A safe combined command is:
 
-`--check-config` verifies shop fields, eBay credentials and the seller login and exits 2 naming what is missing. The files come from `templates/config.toml` and `templates/.env.example`; `--init-config` creates them once without overwriting, and `scripts/post_install.py` does the same during installation.
+```bash
+python3 "<skill-dir>/scripts/export_paid_invoices.py" --summary-json --buy-stamps
+```
 
-Required are `shop.name`, `street`, `postal_code`, `city` and either `tax_id` or `vat_id`, because a German invoice needs the seller's name, address and tax identifier. `email`, `phone`, `bank_name`, `iban` and `bic` only fill the footer and can stay empty.
-
-When the login is missing or rejected, `--login` opens the eBay consent page, waits for the redirect and stores the token under `<data_dir>/.tokens/`. The listener answers on `https://127.0.0.1:8765/callback` with a self-signed certificate, so accept the browser warning once; `--login-http` uses plain `http`, `--login-port` changes the port, and `--code "<redirect URL>"` takes a code from the address bar.
+For setup checks, use `python3 "<skill-dir>/scripts/export_paid_invoices.py" --summary-json --check-config`. If authorization is missing, ask the user to run the documented `--login` command themselves in a terminal and do not request its output.
 
 ## Exit Codes
 
-| Code | Then do                                                                    |
-| ---- | -------------------------------------------------------------------------- |
-| 0    | Done, also with zero eligible orders.                                      |
-| 2    | Fix configuration or login, then repeat `--check-config`.                   |
-| 3    | Some orders failed: report the invoice numbers and the `errors` entries.   |
-| 6    | Unexpected failure: report the error.                                      |
+| Code | Then do                                                                  |
+| ---- | ------------------------------------------------------------------------ |
+| 0    | Done, also with zero eligible orders.                                    |
+| 2    | Fix configuration or login, then repeat the documented check command.   |
+| 3    | Some invoices failed: report only the aggregate `error_count`.           |
+| 4    | Stamp purchase outcome unknown; inspect Portokasse, never retry blindly. |
+| 6    | Unexpected failure: report only the aggregate failure status.            |
 
-A clean run is exit 0 with `ok: true` and empty `errors`. Never print credentials, tokens, or full eBay payloads.
+A clean run is exit 0 with `ok: true` and `error_count: 0`. Never print credentials, tokens, personal data, or full eBay payloads.

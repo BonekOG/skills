@@ -61,7 +61,19 @@ def _parser() -> argparse.ArgumentParser:
         help="retry jobs whose previous outcome is unknown or interrupted",
     )
     parser.add_argument("--dry-run", action="store_true", help="show the plan without printing")
-    parser.add_argument("--json", action="store_true", help="emit one JSON object")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="emit aggregate JSON")
+    output.add_argument(
+        "--summary-json",
+        action="store_true",
+        help="emit aggregate JSON without document names or hashes",
+    )
+    # Hidden for manual diagnostics only: this mode includes document identifiers.
+    output.add_argument(
+        "--debug-json",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     return parser
 
 
@@ -162,21 +174,41 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _summary_payload(args: argparse.Namespace, payload: dict[str, Any]) -> dict[str, Any]:
+    directory = payload.get("directory")
+    if not directory:
+        directory = str(Path(args.directory).expanduser().resolve())
+    summary: dict[str, Any] = {
+        "ok": bool(payload.get("ok")),
+        "dry_run": bool(payload.get("dry_run", args.dry_run)),
+        "directory": str(directory),
+        "printer": str(payload.get("printer") or args.printer.strip() or "default"),
+        "count": int(payload.get("count") or 0),
+        "printed": int(payload.get("printed") or 0),
+        "already_printed": int(payload.get("already_printed") or 0),
+        "failed": int(payload.get("failed") or 0),
+    }
+    error_code = str(payload.get("error_code") or "").strip()
+    if error_code:
+        summary["error_code"] = error_code
+    return summary
+
+
 def _emit(payload: dict[str, Any], json_mode: bool) -> None:
     if json_mode:
         print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
         return
     print(
         "Print directory: "
+        f"{payload.get('count', 0)} selected, "
         f"{payload.get('printed', 0)} printed, "
         f"{payload.get('already_printed', 0)} already printed, "
         f"{payload.get('failed', 0)} failed"
     )
     if payload.get("directory"):
         print(f"Directory: {payload['directory']}")
-    for result in payload.get("results", []):
-        if result.get("error"):
-            print(f"ERROR {result.get('file', '')}: {result['error']}")
+    if payload.get("error_code"):
+        print(f"Error code: {payload['error_code']}")
 
 
 def _run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
@@ -314,6 +346,7 @@ def _run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     code = EXIT_OK if failed == 0 else EXIT_PARTIAL
     payload = {
         "ok": code == EXIT_OK,
+        "error_code": "" if code == EXIT_OK else "print-partial",
         "dry_run": args.dry_run,
         "directory": str(directory),
         "printer": args.printer or "default",
@@ -332,12 +365,23 @@ def main(argv: list[str] | None = None) -> int:
     try:
         payload, code = _run(args)
     except ValueError as exc:
-        payload = {"ok": False, "error": str(exc)}
+        payload = {
+            "ok": False,
+            "error_code": "invalid-configuration",
+            "message": str(exc),
+        }
         code = EXIT_CONFIG
-    except Exception as exc:
-        payload = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    except Exception as exc:  # noqa: BLE001 - mapped to a stable exit code
+        payload = {
+            "ok": False,
+            "error_code": "unexpected-error",
+            "message": f"{type(exc).__name__}: {exc}",
+        }
         code = EXIT_CONFIG
-    _emit(payload, args.json)
+    if args.debug_json:
+        _emit(payload, True)
+    else:
+        _emit(_summary_payload(args, payload), args.json or args.summary_json)
     return code
 
 

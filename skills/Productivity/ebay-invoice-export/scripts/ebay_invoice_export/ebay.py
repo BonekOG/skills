@@ -37,13 +37,25 @@ def skip_reason(raw: dict[str, Any]) -> str:
     return "shipped" if fulfillment not in INVOICEABLE_FULFILLMENT else "unknown"
 
 
+def _flatten_address(address: dict[str, Any]) -> dict[str, Any]:
+    """eBay nests the postal fields under contactAddress; lift them up."""
+    nested = address.get("contactAddress")
+    if not isinstance(nested, dict):
+        return dict(address)
+    merged = dict(nested)
+    merged.update(
+        {key: value for key, value in address.items() if key != "contactAddress" and value not in (None, "")}
+    )
+    return merged
+
+
 def _address(raw: dict[str, Any]) -> Address:
     ship_to: dict[str, Any] = {}
     instructions = raw.get("fulfillmentStartInstructions") or []
     if instructions and isinstance(instructions, list):
         ship_to = (instructions[0].get("shippingStep") or {}).get("shipTo") or {}
     registration = (raw.get("buyer") or {}).get("buyerRegistrationAddress") or {}
-    merged = dict(registration)
+    merged = _flatten_address(registration)
     merged.update({key: value for key, value in ship_to.items() if value not in (None, "")})
     street = " ".join(
         part
@@ -86,6 +98,7 @@ def map_order(raw: dict[str, Any]) -> SaleOrder:
         for item in raw.get("lineItems") or []
     )
     reported = total.get("value")
+    discount = _cents((pricing.get("priceDiscount") or {}).get("value"))
     return SaleOrder(
         order_id=str(raw.get("orderId") or "").strip(),
         created_at=parse_iso8601(str(raw.get("creationDate", ""))),
@@ -94,6 +107,7 @@ def map_order(raw: dict[str, Any]) -> SaleOrder:
         shipping_gross_cents=shipping,
         currency=str(total.get("currency") or "EUR"),
         reported_total_gross_cents=_cents(reported) if reported not in (None, "") else None,
+        discount_gross_cents=discount,
     )
 
 
@@ -117,9 +131,13 @@ class EbayOrders:
 
     def fetch(self, since: datetime, until: datetime) -> list[dict[str, Any]]:
         token = self.access_token()
+        # eBay rejects creationdate filters whose end lies in the future, so keep
+        # a margin and drop sub-second precision.
+        safe_until = min(until, datetime.now(timezone.utc) - timedelta(seconds=5))
+        safe_until = safe_until.replace(microsecond=0)
         window = (
             f"creationdate:[{since.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')}"
-            f"..{until.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.999Z')}]"
+            f"..{safe_until.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')}]"
         )
         orders: list[dict[str, Any]] = []
         offset = 0
