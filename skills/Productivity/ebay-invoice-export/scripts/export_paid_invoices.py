@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from ebay_invoice_export import auth
+from ebay_invoice_export.booking_events import append_jsonl, stamp_events
 from ebay_invoice_export.config import (
     bootstrap_files,
     load_config,
@@ -79,6 +80,11 @@ def _parser() -> argparse.ArgumentParser:
         "--summary-json",
         action="store_true",
         help="emit a privacy-safe aggregate JSON object",
+    )
+    parser.add_argument(
+        "--booking-events",
+        default="",
+        help="private JSONL handoff for the bookkeeper importer",
     )
     parser.add_argument(
         "--json",
@@ -259,6 +265,20 @@ def _buy_stamps(config, result: dict[str, Any], args) -> tuple[dict[str, Any], i
     )
 
 
+def _append_stamp_bookings(path: str, stamp_result: dict[str, Any]) -> str | None:
+    if not path or not stamp_result:
+        return None
+    events = []
+    for job in stamp_result.get("jobs") or []:
+        if isinstance(job, dict):
+            events.extend(stamp_events(job))
+    if not events:
+        return None
+    target = Path(path).expanduser().resolve()
+    append_jsonl(target, events)
+    return str(target)
+
+
 def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     if args.init_config:
         created = bootstrap_files(args.config)
@@ -345,6 +365,11 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         config,
         lookback_days=lookback,
         dry_run=args.dry_run,
+        booking_events_path=(
+            Path(args.booking_events).expanduser()
+            if args.booking_events and not args.dry_run and not args.mock_stamps
+            else None
+        ),
         log=_log(bool(args.debug_json)),
     )
     if not result["ok"]:
@@ -352,6 +377,15 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     if args.buy_stamps and not args.dry_run:
         stamp_result, stamp_code = _buy_stamps(config, result, args)
         result["stamps"] = stamp_result
+        if args.booking_events and not args.mock_stamps:
+            try:
+                booked = _append_stamp_bookings(args.booking_events, stamp_result)
+                if booked:
+                    result["booking_events"] = booked
+            except OSError:
+                result["booking_events_error"] = True
+                result["ok"] = False
+                return result, EXIT_PARTIAL
         if stamp_code != EXIT_OK:
             result["ok"] = False
             return result, stamp_code

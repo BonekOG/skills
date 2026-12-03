@@ -359,6 +359,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         job["status"] = "duplicate" if duplicate else "bought"
         job["sheets"] = bought.get("sheets") or []
         job["duplicate"] = duplicate
+        job["purchased_cents"] = 0 if duplicate else int(bought.get("total_cents") or 0)
         if not duplicate:
             purchased_cents += int(bought.get("total_cents") or 0)
         output_dir = str(plan.get("output_dir") or "").strip()

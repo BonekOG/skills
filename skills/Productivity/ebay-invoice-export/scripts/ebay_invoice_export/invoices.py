@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import store
+from . import booking_events, store
 from .config import AppConfig
 from .ebay import EbayOrders, is_invoiceable, map_order, skip_reason
 from .errors import ValidationError
@@ -103,6 +103,7 @@ def export(
     *,
     lookback_days: int,
     dry_run: bool,
+    booking_events_path: Path | None = None,
     log=lambda message: None,
 ) -> dict[str, Any]:
     now = utc_now()
@@ -129,6 +130,7 @@ def export(
     existing: list[dict[str, str]] = []
     errors: list[dict[str, str]] = []
     stamp_job: Path | None = None
+    booking_path: Path | None = None
 
     if not dry_run:
         output_dir.mkdir(parents=True, exist_ok=False)
@@ -161,11 +163,27 @@ def export(
         state["next_number"] = int(state["next_number"]) + 1
         if not dry_run:
             try:
-                render_invoice(payload, output_dir / name)
+                pdf_path = output_dir / name
+                render_invoice(payload, pdf_path)
             except OSError as exc:
                 state["next_number"] = int(state["next_number"]) - 1
                 errors.append({"order_id": order.order_id, "message": f"PDF nicht schreibbar: {exc}"})
                 continue
+            if booking_events_path is not None:
+                event = booking_events.sales_event(payload, pdf_path=pdf_path)
+                try:
+                    booking_events.append_jsonl(booking_events_path, [event])
+                except OSError:
+                    pdf_path.unlink(missing_ok=True)
+                    state["next_number"] = int(state["next_number"]) - 1
+                    errors.append(
+                        {
+                            "order_id": order.order_id,
+                            "message": "Buchungsereignis nicht schreibbar",
+                        }
+                    )
+                    continue
+                booking_path = Path(booking_events_path).expanduser().resolve()
             store.remember(state, order.order_id, number, name)
             store.save(config.data_dir, state)
         created.append(
@@ -205,6 +223,7 @@ def export(
         "lookback_days": lookback_days,
         "fetched": len(raw_orders),
         "stamp_job": str(stamp_job) if stamp_job else None,
+        "booking_events": str(booking_path) if booking_path else None,
         "created": created,
         "existing": existing,
         "skipped": skipped,

@@ -35,9 +35,13 @@ def _skill_script(env_name: str, skill_name: str, script_name: str) -> str:
     return str(root / "skills" / skill_name / "scripts" / script_name)
 
 
+def _default_bookkeeping_db() -> str:
+    return os.environ.get("BOOKKEEPING_DB", "").strip()
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Export eBay invoices, buy Internetmarke stamps, and print both."
+        description="Export eBay invoices, buy Internetmarke stamps, print both, and book into the EÜR journal."
     )
     parser.add_argument(
         "--export-script",
@@ -190,6 +194,12 @@ def _public_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 }
         public_printing["failed"] = _count(printing.get("failed"))
         public["printing"] = public_printing
+    bookkeeping = payload.get("bookkeeping")
+    if isinstance(bookkeeping, dict):
+        public["bookkeeping"] = {
+            key: _count(bookkeeping.get(key))
+            for key in ("event_count", "imported", "duplicates", "error_count")
+        }
     return public
 
 
@@ -210,15 +220,60 @@ def _print_directory(
     }
 
 
+def _bookkeeping_import(
+    script: Path, *, config: str, db: Path | None, event_file: str
+) -> tuple[dict[str, Any], int]:
+    empty = {
+        "ok": True,
+        "event_count": 0,
+        "imported": 0,
+        "duplicates": 0,
+        "error_count": 0,
+    }
+    if not event_file:
+        return empty, EXIT_OK
+    arguments = ["import-events"]
+    if config:
+        arguments.extend(["--config", config])
+    if db is not None:
+        arguments.extend(["--db", str(db)])
+    arguments.extend([event_file, "--json"])
+    code, payload, stderr = _run(
+        script,
+        arguments,
+    )
+    imported = _count(payload.get("imported"))
+    duplicates = _count(payload.get("duplicates"))
+    summary = {
+        "ok": bool(payload.get("ok")) and code == EXIT_OK,
+        "event_count": _count(payload.get("event_count")) or imported + duplicates,
+        "imported": imported,
+        "duplicates": duplicates,
+        "error_count": _count(payload.get("errors")),
+    }
+    return summary, EXIT_OK if summary["ok"] else EXIT_PARTIAL
+
+
 def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     export_script = Path(args.export_script).expanduser().resolve()
     stamp_script = Path(args.internetmarke_script).expanduser().resolve()
     print_script = Path(args.print_script).expanduser().resolve()
+    bookkeeping_script = Path(
+        _skill_script("BOOKKEEPER_SKILL", "bookkeeper", "bookkeeping.py")
+    ).expanduser().resolve()
+    bookkeeping_db_value = _default_bookkeeping_db()
+    bookkeeping_db = (
+        Path(bookkeeping_db_value).expanduser() if bookkeeping_db_value else None
+    )
+    bookkeeping_config = os.environ.get("BOOKKEEPING_CONFIG", "").strip()
+    bookkeeping_enabled = not args.dry_run and not args.mock
     required = [("Export-Skript", export_script)]
     if not args.dry_run or not args.mock:
         required.append(("Internetmarke-Skript", stamp_script))
     if not args.dry_run and not args.no_print:
         required.append(("Druck-Skript", print_script))
+    if bookkeeping_enabled:
+        required.append(("Buchhaltungs-Skript", bookkeeping_script))
     for label, script in required:
         if not script.is_file():
             return {
@@ -255,6 +310,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         "printer": printer or "default",
         "work_dir": str(work_dir),
     }
+    booking_events_path = work_dir / "booking-events.jsonl" if bookkeeping_enabled else None
 
     code, check, stderr = _run(export_script, ["--check-config", "--debug-json"])
     result["export_check"] = check
@@ -298,6 +354,8 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         str(work_dir / "stamps"),
         "--debug-json",
     ]
+    if booking_events_path is not None:
+        export_arguments.extend(["--booking-events", str(booking_events_path)])
     if args.dry_run:
         export_arguments.append("--dry-run")
     if args.mock:
@@ -305,6 +363,17 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     code, export, stderr = _run(export_script, export_arguments)
     result["export"] = export
     if code != EXIT_OK:
+        if bookkeeping_enabled:
+            event_file = str(export.get("booking_events") or "").strip()
+            summary, bookkeeping_code = _bookkeeping_import(
+                bookkeeping_script,
+                config=bookkeeping_config,
+                db=bookkeeping_db,
+                event_file=event_file,
+            )
+            result["bookkeeping"] = summary
+            if bookkeeping_code != EXIT_OK:
+                result["bookkeeping_error"] = True
         public_code = code if code in {
             EXIT_PARTIAL,
             EXIT_CONFIG,
@@ -354,6 +423,22 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     result["stamps"] = stamp_result
 
     if args.no_print:
+        if bookkeeping_enabled:
+            summary, bookkeeping_code = _bookkeeping_import(
+                bookkeeping_script,
+                config=bookkeeping_config,
+                db=bookkeeping_db,
+                event_file=str(export.get("booking_events") or "").strip(),
+            )
+            result["bookkeeping"] = summary
+        else:
+            bookkeeping_code = EXIT_OK
+        if bookkeeping_code != EXIT_OK:
+            result["ok"] = False
+            result["stage"] = "bookkeeping"
+            result["error_code"] = "bookkeeping-failed"
+            result["message"] = "Buchhaltungsimport fehlgeschlagen."
+            return result, bookkeeping_code
         result["ok"] = True
         result["stage"] = "stamps"
         result["message"] = "Briefmarken fertig; Druck übersprungen"
@@ -396,6 +481,22 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     )
     if print_code != EXIT_OK:
         result["error_code"] = "print-failed"
+    if bookkeeping_enabled:
+        summary, bookkeeping_code = _bookkeeping_import(
+            bookkeeping_script,
+            config=bookkeeping_config,
+            db=bookkeeping_db,
+            event_file=str(export.get("booking_events") or "").strip(),
+        )
+        result["bookkeeping"] = summary
+    else:
+        bookkeeping_code = EXIT_OK
+    if bookkeeping_code != EXIT_OK:
+        result["ok"] = False
+        result["stage"] = "bookkeeping"
+        result["error_code"] = "bookkeeping-failed"
+        result["message"] = "Buchhaltungsimport fehlgeschlagen."
+        return result, bookkeeping_code
     return result, print_code
 
 
@@ -427,6 +528,13 @@ def _emit(payload: dict[str, Any], json_mode: bool) -> None:
             f"{stamp_sheets.get('printed', 0)} Markenbogen, "
             f"{invoices.get('skipped', 0) + stamp_sheets.get('skipped', 0)} übersprungen, "
             f"{printing.get('failed', 0)} Verzeichnisfehler"
+        )
+    bookkeeping = payload.get("bookkeeping") or {}
+    if bookkeeping:
+        print(
+            f"Buchhaltung: {bookkeeping.get('imported', 0)} neu, "
+            f"{bookkeeping.get('duplicates', 0)} bereits vorhanden, "
+            f"{bookkeeping.get('error_count', 0)} Fehler"
         )
     if payload.get("message"):
         print(payload["message"])

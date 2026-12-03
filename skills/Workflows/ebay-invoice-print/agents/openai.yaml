@@ -1,4 +1,4 @@
 interface:
   display_name: "eBay Invoice Print"
-  short_description: "Export invoices, buy stamps, and print"
-  default_prompt: "Exportiere alle eBay-Rechnungen, kaufe die passenden Briefmarken und drucke Rechnungen und Marken."
+  short_description: "Export, stamp, print, and book invoices"
+  default_prompt: "Exportiere alle eBay-Rechnungen, kaufe die passenden Briefmarken, drucke Rechnungen und Marken und buche den Vorgang direkt in die EÜR."

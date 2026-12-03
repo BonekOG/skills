@@ -52,6 +52,7 @@ root/
     │
     ├── Productivity/
     │   ├── ebay-invoice-export/
+    │   ├── bookkeeper/
     │   ├── internetmarke/
     │   └── print-documents/
     │
@@ -107,6 +108,7 @@ root/
 | Skill                                                                     | When it applies                                                                                                                            |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | [`ebay-invoice-export`](skills/Productivity/ebay-invoice-export/SKILL.md) | Invoice PDFs and the matching Internetmarke job for paid, not-yet-shipped eBay orders; can buy the stamps and is run by the print workflow |
+| [`bookkeeper`](skills/Productivity/bookkeeper/SKILL.md)                   | Cash-basis EÜR journal, reviewed income/expense events, printable reports, and Z3/GoBD audit packages                                                   |
 | [`internetmarke`](skills/Productivity/internetmarke/SKILL.md)             | Buying Deutsche Post Großbrief stamp sheet PDFs from one JSON job, never printing                                                          |
 | [`print-documents`](skills/Productivity/print-documents/SKILL.md)         | Printing PDFs or other documents from a local directory through a named printer                                                            |
 
@@ -115,7 +117,7 @@ root/
 | Skill                                                                                      | When it applies                                                                                      |
 | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | [`babysit-pr`](skills/Workflows/babysit-pr/SKILL.md)                                       | Watching a GitHub PR through review rounds and closing bot findings                                  |
-| [`ebay-invoice-print`](skills/Workflows/ebay-invoice-print/SKILL.md)                       | A plain request for eBay invoices: export, buy matching stamps, then print invoices and stamp sheets |
+| [`ebay-invoice-print`](skills/Workflows/ebay-invoice-print/SKILL.md)                       | A plain request for eBay invoices: export, buy matching stamps, print, then book revenue and postage |
 | [`grill-me`](skills/Workflows/grill-me/SKILL.md)                                           | A relentless interview to sharpen a plan or design                                                   |
 | [`grill-with-docs`](skills/Workflows/grill-with-docs/SKILL.md)                             | The same interview, recording ADRs and glossary entries as decisions land                            |
 | [`handoff`](skills/Workflows/handoff/SKILL.md)                                             | Compacting a conversation for another agent to continue                                              |

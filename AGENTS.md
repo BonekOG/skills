@@ -18,9 +18,10 @@ The category folders group packages by audience:
   modeling, grilling, PR writing, and interactive wizards.
 - `Productivity/` holds task-oriented automation for everyday work: eBay
   invoice export, Deutsche Post Internetmarke stamp sheets, local document
-  printing, and similar operational tools.
+  printing, EÜR bookkeeping with a Z3 audit package, and similar operational
+  tools.
 - `Workflows/` holds commands a person invokes deliberately: PR babysitting,
-  eBay invoice export plus stamp purchase and printing, handoffs, interviews,
+  eBay invoice export plus stamp purchase, printing and EÜR booking, handoffs, interviews,
   implementation and ticket workflows, teaching, architecture improvement, and
   wayfinding. Most are manual-only.
 

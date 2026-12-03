@@ -32,3 +32,10 @@ lookback_days = 14
 [storage]
 output_root = "~/Documents/eBay-Rechnungen"
 data_dir = "~/.local/share/ebay-invoice-export"
+
+[bookkeeping]
+# Shared by bookkeeper. Company and tax data are reused from [shop];
+# the small-business flag is reused from [invoice] unless overridden here.
+# database = "~/.local/share/bookkeeper/bookkeeping.sqlite3"
+# fiscal_year = 2026
+# small_business = true
