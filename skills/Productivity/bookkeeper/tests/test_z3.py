@@ -395,9 +395,7 @@ class Z3ExportTests(unittest.TestCase):
         line_rows = list(
             csv.DictReader(
                 io.StringIO(
-                    (self.output_path / "buchungszeilen.csv").read_text(
-                        encoding="utf-8", newline=""
-                    ),
+                    (self.output_path / "buchungszeilen.csv").read_bytes().decode("utf-8"),
                     newline="",
                 ),
                 delimiter=";",
@@ -425,9 +423,7 @@ class Z3ExportTests(unittest.TestCase):
         beleg_rows = list(
             csv.DictReader(
                 io.StringIO(
-                    (self.output_path / "belege.csv").read_text(
-                        encoding="utf-8", newline=""
-                    ),
+                    (self.output_path / "belege.csv").read_bytes().decode("utf-8"),
                     newline="",
                 ),
                 delimiter=";",
