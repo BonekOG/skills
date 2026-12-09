@@ -35,6 +35,11 @@ DEFAULT_TIMEOUT = 300
 
 
 def token_store_path(config: AppConfig) -> Path:
+    # A rehearsal with a sandbox --data-dir keeps using the real token cache
+    # instead of copying credentials into the sandbox.
+    override = os.environ.get("EBAY_INVOICE_EXPORT_TOKEN_STORE", "").strip()
+    if override:
+        return Path(override).expanduser()
     return config.data_dir / ".tokens" / "ebay.json"
 
 

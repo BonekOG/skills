@@ -13,8 +13,14 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from .config import AppConfig, InternetmarkeSettings, Secrets
-from .errors import AuthenticationError, ProviderError, PurchaseUnknownError, ValidationError
+from .config import AppConfig, InternetmarkeSettings, Secrets, force_mock
+from .errors import (
+    AuthenticationError,
+    ConfigError,
+    ProviderError,
+    PurchaseUnknownError,
+    ValidationError,
+)
 from .http import download_pdf, form_encode, json_bytes, request
 
 
@@ -87,6 +93,10 @@ class CheckoutResult:
 
 class InternetmarkeClient:
     def __init__(self, config: AppConfig):
+        if force_mock():
+            raise ConfigError(
+                "INTERNETMARKE_FORCE_MOCK ist gesetzt; der Live-Client ist gesperrt"
+            )
         self.config = config
         self.settings: InternetmarkeSettings = config.internetmarke
         self.secrets: Secrets = config.secrets

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 from . import auth
@@ -14,6 +15,10 @@ from .money import to_cents
 
 INVOICEABLE_FULFILLMENT = {"NOT_STARTED", "IN_PROGRESS"}
 PAGE_SIZE = 100
+# Seconds kept between "now" and the end of the creationdate window.
+CLOCK_MARGIN_SECONDS = 120
+# eBay: "start and end date must not be in the future".
+FUTURE_DATE_ERROR = 30850
 
 
 def is_invoiceable(raw: dict[str, Any]) -> bool:
@@ -129,34 +134,57 @@ class EbayOrders:
                 pass
         return auth.refresh_access_token(self.config)
 
+    def _get_page(self, token: str, window: str, offset: int):
+        url = (
+            f"{self.config.ebay.api_base}/sell/fulfillment/v1/order"
+            f"?filter={window}&limit={PAGE_SIZE}&offset={offset}"
+        )
+        return request(
+            "GET",
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-EBAY-C-MARKETPLACE-ID": self.config.ebay.marketplace_id,
+                "Accept": "application/json",
+            },
+            timeout=self.config.ebay.timeout_seconds,
+        )
+
     def fetch(self, since: datetime, until: datetime) -> list[dict[str, Any]]:
         token = self.access_token()
-        # eBay rejects creationdate filters whose end lies in the future, so keep
-        # a margin and drop sub-second precision.
-        safe_until = min(until, datetime.now(timezone.utc) - timedelta(seconds=5))
-        safe_until = safe_until.replace(microsecond=0)
+        # eBay rejects creationdate filters whose end lies in the future (error
+        # 30850). The local clock can run ahead of eBay's (the Mac mini ran
+        # ~12 s fast on 2026-12-07/09, which broke the old 5 s margin), so keep
+        # a generous margin and, if eBay still objects, re-anchor the window on
+        # eBay's own Date header once.
+        safe_until = min(
+            until, datetime.now(timezone.utc) - timedelta(seconds=CLOCK_MARGIN_SECONDS)
+        )
+        try:
+            return self._fetch_window(token, since, safe_until)
+        except ProviderHttpError as exc:
+            if exc.status != 400 or FUTURE_DATE_ERROR not in exc.error_ids():
+                raise
+            server_now = _parse_http_date(exc.server_date)
+            if server_now is None:
+                raise
+            shift = datetime.now(timezone.utc) - server_now
+            anchored = server_now - timedelta(seconds=CLOCK_MARGIN_SECONDS)
+            return self._fetch_window(token, since - shift, min(safe_until, anchored))
+
+    def _fetch_window(
+        self, token: str, since: datetime, until: datetime
+    ) -> list[dict[str, Any]]:
+        until = until.replace(microsecond=0)
         window = (
             f"creationdate:[{since.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')}"
-            f"..{safe_until.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')}]"
+            f"..{until.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')}]"
         )
         orders: list[dict[str, Any]] = []
         offset = 0
         while True:
-            url = (
-                f"{self.config.ebay.api_base}/sell/fulfillment/v1/order"
-                f"?filter={window}&limit={PAGE_SIZE}&offset={offset}"
-            )
             try:
-                response = request(
-                    "GET",
-                    url,
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "X-EBAY-C-MARKETPLACE-ID": self.config.ebay.marketplace_id,
-                        "Accept": "application/json",
-                    },
-                    timeout=self.config.ebay.timeout_seconds,
-                )
+                response = self._get_page(token, window, offset)
             except ProviderHttpError as exc:
                 if exc.status in {401, 403}:
                     raise AuthenticationError(
@@ -169,3 +197,15 @@ class EbayOrders:
                 break
             offset += PAGE_SIZE
         return orders
+
+
+def _parse_http_date(value: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)

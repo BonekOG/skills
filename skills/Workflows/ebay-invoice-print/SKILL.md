@@ -13,17 +13,58 @@ python3 "$WORKFLOW/scripts/run_workflow.py" --json
 
 It exports the paid, not-yet-shipped invoices, buys one Großbrief stamp per
 invoice and packs them ten to an A4 sheet, then prints the invoices and the
-sheets. `--dry-run` plans the export only, `--mock` rehearses the purchase,
-`--no-print` stops after the stamps; `--help` lists the rest.
+sheets and books both into the EÜR journal. `--dry-run` plans the export only
+(one read-only eBay call). `--simulate` rehearses the whole flow in a sandbox
+under `<state-dir>/simulate/<date>`: real eBay read, sandbox invoice numbers,
+forced mock stamps (`INTERNETMARKE_FORCE_MOCK=1`, the live client refuses to
+start), print `--dry-run` and a sandbox journal; a second `--simulate` on the
+same day shows what a second real run would skip. `--no-print` stops after the
+stamps; `--help` lists the rest.
+
+### State, idempotency and safety
+
+Persistent state lives in `--state-dir` (env `EBAY_INVOICE_PRINT_STATE_DIR`,
+default `~/.local/share/ebay-invoice-print`):
+
+- `ledger.json`: one entry per invoice directory this workflow created, with
+  its orders, stamp status (`missing`, `bought`, `duplicate`, `failed`,
+  `unknown`, `not_applicable`) and print status. A run only stamps new
+  directories and directories whose stamps are `missing`/`failed`, and only
+  prints invoices and sheets that are not printed yet. Invoices print only once
+  their stamps are bought.
+- An unclear purchase (internetmarke exit 4) is stored as `unknown` and blocks
+  every later run with exit 4. Check the Portokasse, clear the Internetmarke
+  side (`internetmarke.py pending`/`recover`/`clear-pending --confirm`), then
+  run `run_workflow.py --resolve-stamp <dir> --stamp-status bought|missing --confirm`.
+- `workflow.lock`: a second concurrent run exits 2 (`workflow-already-running`).
+- `booking-events/pending/*.jsonl` → `booking-events/imported/`: the
+  bookkeeping outbox. A failed import stays pending and is retried on the next
+  run. Legacy files from `$TMPDIR/ebay-invoice-print-*` are migrated on start
+  (de-duplicated by `event_id`).
+- `runs/<timestamp>/stamps`: generated stamp jobs; `print-state/`: per
+  directory print state for invoices.
+
+The bookkeeping journal must exist before a real run (`bookkeeping.py init`);
+otherwise the run stops before buying anything (`bookkeeping-not-ready`).
 
 A real run imports the structured invoice and stamp events directly into the
 `bookkeeper` SQLite journal. The journal uses the central invoice profile
 at `~/.config/ebay-invoice-export/config.toml`; set `BOOKKEEPING_CONFIG` only
 for another profile path and `BOOKKEEPING_DB` only for an explicit database
-override. `BOOKKEEPER_SKILL` can point at another installed copy. The handoff
-uses a private JSONL file in the workflow work directory. The runner reads only
-aggregate import counts and never opens an invoice or event file. If the import
-fails, the file remains for replay. Dry runs and mock purchases do not book.
+override. `BOOKKEEPER_SKILL` can point at another installed copy. The runner
+reads only aggregate import counts and never opens an invoice or event file.
+Dry runs and mock purchases do not book into the real journal.
+
+### Scheduling
+
+Run it from exactly one scheduler. For launchd use:
+
+```bash
+/opt/homebrew/bin/python3 "$HOME/.codex/skills/ebay-invoice-print/scripts/run_workflow.py" --json
+```
+
+The scheduled process needs access to `~/Documents` (macOS privacy) if the
+invoice and stamp folders stay there.
 
 ## Privacy Boundary
 
@@ -49,7 +90,7 @@ lookback with `EBAY_INVOICE_OUTPUT_ROOT`, `EBAY_INVOICE_PRINTER` and
 | 0    | Done, also when no invoice is due today                                  |
 | 2    | Setup, configuration or authorization; report the stable `error_code`     |
 | 3    | Export, print or bookkeeping partial; report counts and affected directories |
-| 4    | Stamp purchase unknown; do not repeat or retry                            |
+| 4    | Stamp purchase unknown; do not repeat or retry; check the Portokasse, then `--resolve-stamp` |
 | 6    | Unexpected failure; report the stable `error_code`                       |
 
 A clean run is exit 0 with `ok: true`.

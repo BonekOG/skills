@@ -194,6 +194,8 @@ def export(
                 "buyer": order.buyer.name,
                 "buyer_address": _address_dict(order.buyer),
                 "gross": f"{order.gross_cents / 100:.2f}",
+                "items": [line.title for line in order.lines],
+                "output_dir": str(output_dir),
             }
         )
         log("Invoice PDF created")

@@ -8,7 +8,6 @@ import json
 import os
 import sys
 import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,7 +20,11 @@ from ebay_invoice_export.config import (
     resolve_config_path,
     validate_config,
 )
-from ebay_invoice_export.errors import ConfigError
+from ebay_invoice_export.errors import (
+    ConfigError,
+    ProviderHttpError,
+    TransientProviderError,
+)
 from ebay_invoice_export.invoices import export
 from ebay_invoice_export.stamps import run as run_stamps
 
@@ -72,6 +75,15 @@ def _parser() -> argparse.ArgumentParser:
         help="directory for generated stamp jobs; defaults to a temp directory",
     )
     parser.add_argument(
+        "--stamp-directory",
+        action="append",
+        default=[],
+        help=(
+            "earlier invoice directory whose stamps are still missing; repeat "
+            "for several. Without it only this run's new directory is stamped."
+        ),
+    )
+    parser.add_argument(
         "--mock-stamps",
         action="store_true",
         help="rehearse stamp purchases without buying at DHL",
@@ -85,6 +97,14 @@ def _parser() -> argparse.ArgumentParser:
         "--booking-events",
         default="",
         help="private JSONL handoff for the bookkeeper importer",
+    )
+    parser.add_argument(
+        "--book-mock",
+        action="store_true",
+        help=(
+            "write booking events for a mock rehearsal too (only into a "
+            "sandbox journal)"
+        ),
     )
     parser.add_argument(
         "--json",
@@ -133,6 +153,11 @@ def _summary_payload(payload: dict[str, Any], exit_code: int) -> dict[str, Any]:
         "output_dir": str(output_dir) if output_dir else None,
         "dirs": _paths(payload.get("dirs")),
         "stamps": stamps,
+        **(
+            {"error_code": str(payload["error_code"])}
+            if payload.get("error_code")
+            else {}
+        ),
     }
 
 
@@ -223,20 +248,27 @@ def _probe(data_dir: Path) -> None:
         raise ConfigError(f"Zustandsverzeichnis nicht beschreibbar: {exc}") from exc
 
 
-def _stamp_directories(config, result: dict[str, Any]) -> list[Path]:
+def _stamp_directories(result: dict[str, Any], retry: list[str]) -> list[Path]:
+    """Directories to stamp: this run's new invoices plus explicit retries.
+
+    The old fallback stamped every directory of the current UTC day when no
+    invoice was new. That relied solely on the Internetmarke job hash to avoid
+    a second purchase; the caller now names retry directories explicitly.
+    """
+    directories: list[Path] = []
     created = result.get("created") or []
-    if created:
-        output_dir = str(result.get("output_dir") or "").strip()
-        return [Path(output_dir)] if output_dir else []
-    prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    return sorted(
-        (path for path in config.output_root.glob(f"{prefix}_*") if path.is_dir()),
-        key=lambda path: path.name,
-    )
+    output_dir = str(result.get("output_dir") or "").strip()
+    if created and output_dir:
+        directories.append(Path(output_dir))
+    for item in retry:
+        path = Path(item).expanduser()
+        if path.is_dir() and path not in directories:
+            directories.append(path)
+    return directories
 
 
 def _buy_stamps(config, result: dict[str, Any], args) -> tuple[dict[str, Any], int]:
-    directories = _stamp_directories(config, result)
+    directories = _stamp_directories(result, list(args.stamp_directory or []))
     result["dirs"] = [str(path) for path in directories]
     if not directories:
         return {
@@ -245,7 +277,7 @@ def _buy_stamps(config, result: dict[str, Any], args) -> tuple[dict[str, Any], i
             "skipped": [],
             "warnings": [],
             "stamp_dirs": [],
-            "message": "Keine Rechnungen für den aktuellen Tag",
+            "message": "Keine neuen Rechnungen ohne Briefmarke",
         }, EXIT_OK
     work_dir = (
         Path(args.stamp_work_dir).expanduser()
@@ -367,17 +399,21 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         dry_run=args.dry_run,
         booking_events_path=(
             Path(args.booking_events).expanduser()
-            if args.booking_events and not args.dry_run and not args.mock_stamps
+            if args.booking_events
+            and not args.dry_run
+            and (not args.mock_stamps or args.book_mock)
             else None
         ),
         log=_log(bool(args.debug_json)),
     )
-    if not result["ok"]:
+    partial = not result["ok"]
+    if partial and not (result.get("created") or args.stamp_directory):
         return result, EXIT_PARTIAL
+    # A single bad order must not keep the stamps of the good ones back.
     if args.buy_stamps and not args.dry_run:
         stamp_result, stamp_code = _buy_stamps(config, result, args)
         result["stamps"] = stamp_result
-        if args.booking_events and not args.mock_stamps:
+        if args.booking_events and (not args.mock_stamps or args.book_mock):
             try:
                 booked = _append_stamp_bookings(args.booking_events, stamp_result)
                 if booked:
@@ -389,6 +425,9 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         if stamp_code != EXIT_OK:
             result["ok"] = False
             return result, stamp_code
+    if partial:
+        result["ok"] = False
+        return result, EXIT_PARTIAL
     return result, EXIT_OK
 
 
@@ -400,6 +439,22 @@ def main(argv: list[str] | None = None) -> int:
         name = type(exc).__name__
         if name in {"ConfigError", "ValidationError", "AuthenticationError", "ValueError"}:
             payload, code = {"ok": False, "error": str(exc)}, EXIT_CONFIG
+            if name == "AuthenticationError":
+                payload["error_code"] = "ebay_authentication"
+        elif isinstance(exc, ProviderHttpError):
+            # Keep exit 6 for compatibility, but name the eBay error so a
+            # failed run is diagnosable without a debugger (2026-12-07).
+            payload, code = {
+                "ok": False,
+                "error": f"{name}: {exc}",
+                "error_code": exc.error_code,
+            }, EXIT_INTERNAL
+        elif isinstance(exc, TransientProviderError):
+            payload, code = {
+                "ok": False,
+                "error": f"{name}: {exc}",
+                "error_code": "ebay_network",
+            }, EXIT_INTERNAL
         else:
             payload, code = {"ok": False, "error": f"{name}: {exc}"}, EXIT_INTERNAL
     if args.debug_json:

@@ -41,6 +41,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--recursive", action="store_true", help="include subdirectories")
     parser.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        help="print only this file (relative to --directory); repeat for several",
+    )
+    parser.add_argument(
         "--timeout",
         type=int,
         default=120,
@@ -229,6 +235,13 @@ def _run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     state = {"schemaVersion": 1, "jobs": {}} if args.no_state else _load_state(state_path)
     jobs = state["jobs"]
     documents = _collect(directory, extensions, args.recursive)
+    if args.only:
+        wanted = {Path(item).as_posix() for item in args.only}
+        documents = [
+            document
+            for document in documents
+            if document.relative_to(directory).as_posix() in wanted
+        ]
 
     results: list[dict[str, Any]] = []
     printed = 0

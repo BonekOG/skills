@@ -196,6 +196,19 @@ def bootstrap_files(path: Path | str | None = None) -> dict[str, str]:
     return created
 
 
+def force_mock() -> bool:
+    """True when the caller demands a rehearsal that can never buy.
+
+    The eBay workflow sets INTERNETMARKE_FORCE_MOCK=1 for its --simulate mode.
+    It switches the mode to mock and makes the live API client refuse to start.
+    """
+    return os.environ.get("INTERNETMARKE_FORCE_MOCK", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
 def load_config(
     path: Path | str | None = None,
     data_dir: Path | None = None,
@@ -215,11 +228,18 @@ def load_config(
     storage = raw.get("storage", {})
     if not isinstance(storage, dict):
         raise ConfigError("Konfiguration enthält eine ungültige [storage]-Tabelle")
-    raw_data_dir = data_dir or Path(str(storage.get("data_dir", DEFAULT_DATA_DIR))).expanduser()
-    raw_output_dir = Path(str(storage.get("output_dir", DEFAULT_OUTPUT_DIR))).expanduser()
+    raw_data_dir = data_dir or Path(
+        os.environ.get("INTERNETMARKE_DATA_DIR", "").strip()
+        or str(storage.get("data_dir", DEFAULT_DATA_DIR))
+    ).expanduser()
+    raw_output_dir = Path(
+        os.environ.get("INTERNETMARKE_OUTPUT_DIR", "").strip()
+        or str(storage.get("output_dir", DEFAULT_OUTPUT_DIR))
+    ).expanduser()
     return AppConfig(
         internetmarke=InternetmarkeSettings(
-            base_url=os.environ.get("INTERNETMARKE_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
+            base_url=os.environ.get("INTERNETMARKE_BASE_URL", DEFAULT_BASE_URL).rstrip("/"),
+            mode="mock" if force_mock() else "live",
         ),
         data_dir=Path(raw_data_dir).expanduser(),
         output_dir=Path(raw_output_dir).expanduser(),

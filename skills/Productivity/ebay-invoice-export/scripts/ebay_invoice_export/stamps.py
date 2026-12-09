@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import subprocess
 import sys
 from pathlib import Path
@@ -178,6 +179,42 @@ def _run_internetmarke(
     return completed.returncode, payload, completed.stderr.strip()
 
 
+def _cents(payload: dict[str, Any], cents_key: str = "total_cents", eur_key: str = "total_eur") -> int:
+    """Read an amount from either the full or the privacy-safe schema.
+
+    internetmarke.py >= 0.1.1 emits only ``total_eur`` in its public JSON;
+    older copies emitted ``total_cents``. Accept both.
+    """
+    value = payload.get(cents_key)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return max(value, 0)
+    text = str(payload.get(eur_key) or "").strip().replace(",", ".")
+    if not text:
+        return 0
+    try:
+        return max(int((Decimal(text) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)), 0)
+    except (InvalidOperation, ValueError):
+        return 0
+
+
+def _sheet_output_dir(sheet: Any) -> str:
+    if not isinstance(sheet, dict):
+        return ""
+    if sheet.get("output_dir"):
+        return str(sheet["output_dir"])
+    pdf_path = str(sheet.get("pdf_path") or "").strip()
+    return str(Path(pdf_path).parent) if pdf_path else ""
+
+
+def _live_ready(check: dict[str, Any]) -> bool:
+    if "live_purchase_ready" in check:
+        return bool(check.get("live_purchase_ready"))
+    # internetmarke.py >= 0.1.1: setup always requires the purchase ack, so
+    # "ready" already means "live purchase allowed".
+    issues = check.get("issues") or []
+    return bool(check.get("ready")) and "live_purchase_ack_missing" not in issues
+
+
 def _failure(payload: dict[str, Any], code: int) -> str:
     error = str(payload.get("error") or "").strip()
     issues = payload.get("issues")
@@ -297,7 +334,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
 
     if not args.mock:
         code, check, stderr = _run_internetmarke(script, ["setup", "--json"])
-        if code != EXIT_OK or not check.get("live_purchase_ready"):
+        if code != EXIT_OK or not _live_ready(check):
             return {
                 **result,
                 "ok": False,
@@ -335,7 +372,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
                 "error": _failure(plan, code),
                 "stderr": stderr,
             }, code if code in {EXIT_CONFIG, EXIT_UNKNOWN, EXIT_INTERNAL} else EXIT_CONFIG
-        planned_cents += int(plan.get("total_cents") or 0)
+        planned_cents += _cents(plan)
         job["planned_sheets"] = len(plan.get("sheets") or [])
         job["planned_eur"] = str(plan.get("total_eur") or "0.00")
         job["status"] = "planned"
@@ -345,6 +382,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
             script, job_path, plan, mock=args.mock
         )
         if code != EXIT_OK:
+            job["status"] = "unknown" if code == EXIT_UNKNOWN else "failed"
             return {
                 **result,
                 "ok": False,
@@ -359,15 +397,19 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         job["status"] = "duplicate" if duplicate else "bought"
         job["sheets"] = bought.get("sheets") or []
         job["duplicate"] = duplicate
-        job["purchased_cents"] = 0 if duplicate else int(bought.get("total_cents") or 0)
+        if bought.get("job_id"):
+            job["job_id"] = str(bought["job_id"])
+        bought_cents = _cents(bought)
+        job["purchased_cents"] = 0 if duplicate else bought_cents
         if not duplicate:
-            purchased_cents += int(bought.get("total_cents") or 0)
-        output_dir = str(plan.get("output_dir") or "").strip()
+            purchased_cents += bought_cents
+        output_dir = ""
+        for sheet in job.get("sheets", []):
+            output_dir = _sheet_output_dir(sheet)
+            if output_dir:
+                break
         if not output_dir:
-            for sheet in job.get("sheets", []):
-                if isinstance(sheet, dict) and sheet.get("output_dir"):
-                    output_dir = str(sheet["output_dir"])
-                    break
+            output_dir = str(plan.get("output_dir") or "").strip()
         if output_dir:
             resolved = str(Path(output_dir).resolve())
             if resolved not in stamp_dirs:

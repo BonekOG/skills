@@ -53,9 +53,18 @@ def request(
             if exc.code in retry_statuses and attempt < retries:
                 time.sleep(2**attempt)
                 continue
+            try:
+                body = exc.read(16384).decode("utf-8", errors="replace")
+            except Exception:  # noqa: BLE001 - the body is diagnostic only
+                body = ""
+            server_date = ""
+            if exc.headers is not None:
+                server_date = str(exc.headers.get("Date") or "")
             raise ProviderHttpError(
                 f"HTTP {exc.code} bei {urllib.parse.urlsplit(url).path}",
                 exc.code,
+                body,
+                server_date,
             ) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last_error = exc

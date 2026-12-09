@@ -2,6 +2,7 @@
 name: bookkeeper
 description: Use when recording cash-basis business income and expenses for a German sole proprietorship, importing the eBay and stamp workflow events, producing an EÜR report, or creating a Z3/GoBD audit package.
 disable-model-invocation: true
+compatibility: Requires python3.
 ---
 
 # Bookkeeper
