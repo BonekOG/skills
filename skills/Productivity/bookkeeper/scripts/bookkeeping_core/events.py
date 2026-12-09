@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -348,80 +349,348 @@ def _store_document(
     return int(cursor.lastrowid)
 
 
+def _insert_validated(
+    connection: sqlite3.Connection, validated: dict[str, Any], payload_json: str, payload_sha256: str
+) -> None:
+    """Insert one validated payment event inside the caller's transaction."""
+
+    created_at = utc_now()
+    _store_party(connection, validated["party"], created_at)
+    document_id = _store_document(
+        connection,
+        validated["document"],
+        source=validated["source"],
+        source_id=validated["source_id"],
+        created_at=created_at,
+    )
+    _insert_event_row(connection, validated, payload_json, payload_sha256, created_at)
+    journal_lines = build_journal_lines(
+        {
+            "type": validated["type"],
+            "tax_case": validated["tax_case"],
+            "payment": validated["payment"],
+            "lines": validated["lines"],
+        }
+    )
+    create_journal_entry(
+        connection,
+        event_id=validated["event_id"],
+        booking_date=validated["payment"]["paid_at"],
+        description=f"{validated['type']} {validated['document']['number']}",
+        lines=journal_lines,
+        document_id=document_id,
+    )
+    append_audit(
+        connection,
+        action="import_event",
+        entity="event",
+        entity_id=validated["event_id"],
+        data_sha256=payload_sha256,
+    )
+
+
+def _insert_event_row(
+    connection: sqlite3.Connection,
+    validated: dict[str, Any],
+    payload_json: str,
+    payload_sha256: str,
+    created_at: str,
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO events(
+            event_id, idempotency_key, type, occurred_at, source, source_id,
+            payload_json, payload_sha256, imported_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            validated["event_id"],
+            validated["idempotency_key"],
+            validated["type"],
+            validated["occurred_at"],
+            validated["source"],
+            validated["source_id"],
+            payload_json,
+            payload_sha256,
+            created_at,
+        ),
+    )
+
+
+def _existing_status(
+    connection: sqlite3.Connection, validated: dict[str, Any], payload_sha256: str
+) -> str | None:
+    existing = connection.execute(
+        "SELECT event_id, payload_sha256 FROM events WHERE idempotency_key = ?",
+        (validated["idempotency_key"],),
+    ).fetchone()
+    if existing is not None:
+        if str(existing["payload_sha256"]) != payload_sha256:
+            raise EventValidationError("idempotency_payload_conflict")
+        return "duplicate"
+    if connection.execute(
+        "SELECT 1 FROM events WHERE event_id = ?", (validated["event_id"],)
+    ).fetchone():
+        raise EventValidationError("event_id_conflict")
+    return None
+
+
+def _import_in_transaction(connection: sqlite3.Connection, raw_event: object) -> str:
+    event = _mapping(raw_event, "invalid_event")
+    if event.get("type") == REVERSAL_TYPE:
+        validated = _validate_reversal(event)
+    else:
+        validated = _validate_event(event)
+        corrects = _corrects_event_id(event)
+        if corrects is not None:
+            validated["corrects_event_id"] = corrects
+    payload_json = canonical_json(event)
+    payload_sha256 = sha256_json(event)
+    status = _existing_status(connection, validated, payload_sha256)
+    if status is not None:
+        return status
+    if validated["type"] == REVERSAL_TYPE:
+        _insert_reversal(connection, validated, payload_json, payload_sha256)
+    else:
+        if "corrects_event_id" in validated:
+            _require_reversed(connection, validated["corrects_event_id"])
+        _insert_validated(connection, validated, payload_json, payload_sha256)
+    return "imported"
+
+
 def import_event(connection: sqlite3.Connection, raw_event: object) -> str:
     """Import one event in a single transaction and return imported/duplicate."""
 
-    validated = _validate_event(raw_event)
-    event = validated["event"]
-    payload_json = canonical_json(event)
-    payload_sha256 = sha256_json(event)
-
     with transaction(connection):
-        existing = connection.execute(
-            "SELECT event_id, payload_sha256 FROM events WHERE idempotency_key = ?",
-            (validated["idempotency_key"],),
-        ).fetchone()
-        if existing is not None:
-            if str(existing["payload_sha256"]) != payload_sha256:
-                raise EventValidationError("idempotency_payload_conflict")
-            return "duplicate"
-        if connection.execute(
-            "SELECT 1 FROM events WHERE event_id = ?", (validated["event_id"],)
-        ).fetchone():
-            raise EventValidationError("event_id_conflict")
+        return _import_in_transaction(connection, raw_event)
 
-        created_at = utc_now()
-        _store_party(connection, validated["party"], created_at)
-        document_id = _store_document(
-            connection,
-            validated["document"],
-            source=validated["source"],
-            source_id=validated["source_id"],
-            created_at=created_at,
-        )
-        connection.execute(
-            """
-            INSERT INTO events(
-                event_id, idempotency_key, type, occurred_at, source, source_id,
-                payload_json, payload_sha256, imported_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                validated["event_id"],
-                validated["idempotency_key"],
-                validated["type"],
-                validated["occurred_at"],
-                validated["source"],
-                validated["source_id"],
-                payload_json,
-                payload_sha256,
-                created_at,
-            ),
-        )
-        journal_lines = build_journal_lines(
+
+# --------------------------------------------------------------------------
+# storno (reversal) and correction
+#
+# A reversal is its own immutable event that references the original event by
+# ID and books the mirror image of the original journal lines (debit and credit
+# swapped) on the reversal date. A correction is a reversal plus a replacement
+# event whose payload carries ``corrects_event_id``; both are written in one
+# transaction. Existing rows are never updated or deleted.
+
+
+REVERSAL_TYPE = "reversal"
+REVERSAL_SOURCE = "bookkeeper"
+
+
+def _corrects_event_id(event: dict[str, Any]) -> str | None:
+    value = event.get("corrects_event_id")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise EventValidationError("invalid_corrects_event_id")
+    return value.strip()
+
+
+def _validate_reversal(event: dict[str, Any]) -> dict[str, Any]:
+    if event.get("schema") != EVENT_SCHEMA:
+        raise EventValidationError("unsupported_event_schema")
+    original = _string(event, "reverses_event_id", "invalid_reverses_event_id")
+    expected_key = f"reversal:{original}"
+    if event.get("idempotency_key") != expected_key:
+        raise EventValidationError("invalid_idempotency_key")
+    return {
+        "event": event,
+        "event_id": _string(event, "event_id", "invalid_event_id"),
+        "idempotency_key": expected_key,
+        "type": REVERSAL_TYPE,
+        "occurred_at": _utc_timestamp(event.get("occurred_at")),
+        "source": _string(event, "source", "invalid_source"),
+        "source_id": original,
+        "reverses_event_id": original,
+        "booking_date": _iso_date(event.get("booking_date"), "invalid_booking_date"),
+        "reason": _string(event, "reason", "invalid_reason"),
+    }
+
+
+def _reversal_of(connection: sqlite3.Connection, event_id: str) -> str | None:
+    row = connection.execute(
+        "SELECT event_id FROM events WHERE idempotency_key = ?", (f"reversal:{event_id}",)
+    ).fetchone()
+    return str(row["event_id"]) if row else None
+
+
+def _require_reversed(connection: sqlite3.Connection, original_id: str) -> None:
+    if _reversal_of(connection, original_id) is None:
+        raise EventValidationError("correction_without_reversal")
+
+
+def _insert_reversal(
+    connection: sqlite3.Connection,
+    validated: dict[str, Any],
+    payload_json: str,
+    payload_sha256: str,
+) -> None:
+    original_id = validated["reverses_event_id"]
+    original = connection.execute(
+        "SELECT event_id, type FROM events WHERE event_id = ?", (original_id,)
+    ).fetchone()
+    if original is None:
+        raise EventValidationError("reversal_target_not_found")
+    if str(original["type"]) == REVERSAL_TYPE:
+        raise EventValidationError("reversal_of_reversal")
+    entry = connection.execute(
+        "SELECT entry_id, booking_date FROM journal_entries WHERE event_id = ?",
+        (original_id,),
+    ).fetchone()
+    if entry is None:
+        raise EventValidationError("reversal_target_without_entry")
+    if validated["booking_date"] < str(entry["booking_date"]):
+        raise EventValidationError("reversal_before_original")
+    lines = connection.execute(
+        """
+        SELECT account_code, debit_cents, credit_cents, tax_rate_bp, tax_case,
+               document_id, memo
+        FROM journal_lines WHERE entry_id = ? ORDER BY line_no
+        """,
+        (entry["entry_id"],),
+    ).fetchall()
+    created_at = utc_now()
+    _insert_event_row(connection, validated, payload_json, payload_sha256, created_at)
+    document_ids = {line["document_id"] for line in lines}
+    create_journal_entry(
+        connection,
+        event_id=validated["event_id"],
+        booking_date=validated["booking_date"],
+        description=f"Storno {original_id}",
+        lines=mirror_lines(lines),
+        document_id=next(iter(document_ids)) if len(document_ids) == 1 else None,
+    )
+    append_audit(
+        connection,
+        action="import_event",
+        entity="event",
+        entity_id=validated["event_id"],
+        data_sha256=payload_sha256,
+    )
+
+
+def mirror_lines(lines: Iterable[sqlite3.Row | dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return journal lines with debit and credit swapped (the storno image)."""
+
+    mirrored = []
+    for line in lines:
+        mirrored.append(
             {
-                "type": validated["type"],
-                "tax_case": validated["tax_case"],
-                "payment": validated["payment"],
-                "lines": validated["lines"],
+                "account_code": str(line["account_code"]),
+                "debit_cents": int(line["credit_cents"]),
+                "credit_cents": int(line["debit_cents"]),
+                "tax_rate_bp": int(line["tax_rate_bp"]),
+                "tax_case": str(line["tax_case"]),
+                "memo": f"Storno: {line['memo'] or ''}".strip(),
             }
         )
-        create_journal_entry(
-            connection,
-            event_id=validated["event_id"],
-            booking_date=validated["payment"]["paid_at"],
-            description=f"{validated['type']} {validated['document']['number']}",
-            lines=journal_lines,
-            document_id=document_id,
-        )
-        append_audit(
-            connection,
-            action="import_event",
-            entity="event",
-            entity_id=validated["event_id"],
-            data_sha256=payload_sha256,
-        )
-    return "imported"
+    return mirrored
+
+
+def build_reversal(original_event_id: str, *, booking_date: str, reason: str) -> dict[str, Any]:
+    """Build the deterministic reversal event for one original event."""
+
+    return {
+        "schema": EVENT_SCHEMA,
+        "event_id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"bookkeeper-reversal:{original_event_id}")),
+        "type": REVERSAL_TYPE,
+        "occurred_at": utc_now(),
+        "source": REVERSAL_SOURCE,
+        "idempotency_key": f"reversal:{original_event_id}",
+        "reverses_event_id": original_event_id,
+        "booking_date": booking_date,
+        "reason": reason,
+    }
+
+
+def reverse_event(
+    connection: sqlite3.Connection,
+    original_event_id: str,
+    *,
+    booking_date: str,
+    reason: str,
+    replacement: object | None = None,
+) -> dict[str, Any]:
+    """Write a storno and optionally a replacement event in one transaction."""
+
+    if not reason.strip():
+        raise EventValidationError("invalid_reason")
+    with transaction(connection):
+        existing = _reversal_of(connection, original_event_id)
+        if existing is not None and replacement is None:
+            return {"status": "duplicate", "reversal_event_id": existing}
+        if existing is None:
+            reversal = build_reversal(
+                original_event_id, booking_date=booking_date, reason=reason.strip()
+            )
+            _import_in_transaction(connection, reversal)
+            existing = str(reversal["event_id"])
+        result: dict[str, Any] = {"status": "reversed", "reversal_event_id": existing}
+        if replacement is not None:
+            replacement_event = _mapping(replacement, "invalid_event")
+            if replacement_event.get("type") == REVERSAL_TYPE:
+                raise EventValidationError("invalid_correction")
+            if _corrects_event_id(replacement_event) != original_event_id:
+                raise EventValidationError("correction_reference_mismatch")
+            status = _import_in_transaction(connection, replacement_event)
+            result["replacement_event_id"] = str(replacement_event.get("event_id"))
+            result["replacement_status"] = status
+            result["status"] = "corrected"
+    return result
+
+
+def reversal_issues(connection: sqlite3.Connection) -> dict[str, int]:
+    """Count reversals that do not mirror their original or point nowhere."""
+
+    issues = {"reversal_target_missing": 0, "reversal_mismatch": 0, "correction_unreversed": 0}
+    rows = connection.execute(
+        "SELECT event_id, payload_json FROM events WHERE type = ?", (REVERSAL_TYPE,)
+    ).fetchall()
+    for row in rows:
+        try:
+            original_id = str(json.loads(row["payload_json"])["reverses_event_id"])
+        except (KeyError, TypeError, ValueError):
+            issues["reversal_target_missing"] += 1
+            continue
+        original = _entry_lines(connection, original_id)
+        reversal = _entry_lines(connection, str(row["event_id"]))
+        if original is None:
+            issues["reversal_target_missing"] += 1
+            continue
+        expected = [
+            (line["account_code"], line["credit_cents"], line["debit_cents"]) for line in original
+        ]
+        actual = [
+            (line["account_code"], line["debit_cents"], line["credit_cents"])
+            for line in reversal or []
+        ]
+        if expected != actual:
+            issues["reversal_mismatch"] += 1
+    for row in connection.execute("SELECT payload_json FROM events WHERE type <> ?", (REVERSAL_TYPE,)):
+        try:
+            corrects = json.loads(row["payload_json"]).get("corrects_event_id")
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if corrects and _reversal_of(connection, str(corrects)) is None:
+            issues["correction_unreversed"] += 1
+    return {key: value for key, value in issues.items() if value}
+
+
+def _entry_lines(connection: sqlite3.Connection, event_id: str) -> list[sqlite3.Row] | None:
+    entry = connection.execute(
+        "SELECT entry_id FROM journal_entries WHERE event_id = ?", (event_id,)
+    ).fetchone()
+    if entry is None:
+        return None
+    return connection.execute(
+        """
+        SELECT account_code, debit_cents, credit_cents FROM journal_lines
+        WHERE entry_id = ? ORDER BY line_no
+        """,
+        (entry["entry_id"],),
+    ).fetchall()
 
 
 def _records_from_file(path: Path) -> Iterable[tuple[int, object, str | None]]:

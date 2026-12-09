@@ -12,6 +12,8 @@ from typing import Iterator
 
 
 SCHEMA_VERSION = 1
+# Additive migrations: version 2 stages bank/PayPal/eBay payment exports.
+STAGING_SCHEMA_VERSION = 2
 GENESIS_HASH = "0" * 64
 
 
@@ -205,6 +207,53 @@ BEGIN
     SELECT RAISE(ABORT, 'documents are immutable');
 END;
 """
+
+
+STAGING_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS payment_transactions (
+    tx_key TEXT PRIMARY KEY,
+    payment_account TEXT NOT NULL,
+    booking_date TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    counterparty TEXT NOT NULL,
+    description TEXT NOT NULL,
+    source_status TEXT NOT NULL,
+    source_format TEXT NOT NULL,
+    source_file_sha256 TEXT NOT NULL,
+    imported_at TEXT NOT NULL,
+    CHECK(amount_cents <> 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_date
+    ON payment_transactions(payment_account, booking_date);
+
+CREATE TRIGGER IF NOT EXISTS payment_transactions_no_update
+BEFORE UPDATE ON payment_transactions
+BEGIN
+    SELECT RAISE(ABORT, 'payment_transactions are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS payment_transactions_no_delete
+BEFORE DELETE ON payment_transactions
+BEGIN
+    SELECT RAISE(ABORT, 'payment_transactions are immutable');
+END;
+"""
+
+STAGING_TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
+    "payment_transactions": (
+        "tx_key",
+        "payment_account",
+        "booking_date",
+        "amount_cents",
+        "counterparty",
+        "description",
+        "source_status",
+        "source_format",
+        "source_file_sha256",
+        "imported_at",
+    ),
+}
 
 
 TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -479,6 +528,16 @@ def validate_schema(connection: sqlite3.Connection) -> None:
         if not expected_codes.issubset(account_codes):
             raise BookkeepingError("accounts_incomplete", 2)
 
+        if has_staging_schema(connection):
+            for table, expected in STAGING_TABLE_COLUMNS.items():
+                if _table_columns(connection, table) != expected:
+                    raise BookkeepingError("schema_mismatch", 2)
+            if ("payment_transactions", "payment_transactions_no_update") not in triggers or (
+                "payment_transactions",
+                "payment_transactions_no_delete",
+            ) not in triggers:
+                raise BookkeepingError("schema_trigger_missing", 2)
+
         integrity = connection.execute("PRAGMA integrity_check").fetchone()
         if integrity is None or integrity[0] != "ok":
             raise BookkeepingError("integrity_check_failed", 2)
@@ -486,6 +545,66 @@ def validate_schema(connection: sqlite3.Connection) -> None:
             raise BookkeepingError("foreign_key_check_failed", 2)
     except sqlite3.DatabaseError as exc:
         raise BookkeepingError("schema_invalid", 2) from exc
+
+
+def has_staging_schema(connection: sqlite3.Connection) -> bool:
+    """Return whether the additive payment-staging migration was applied."""
+
+    return (
+        connection.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = ?", (STAGING_SCHEMA_VERSION,)
+        ).fetchone()
+        is not None
+    )
+
+
+def schema_versions(connection: sqlite3.Connection) -> list[int]:
+    """Return applied schema migration versions in ascending order."""
+
+    return [
+        int(row[0])
+        for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")
+    ]
+
+
+def ensure_staging_schema(connection: sqlite3.Connection) -> bool:
+    """Apply the additive payment-staging migration once; return True if applied now.
+
+    Only new tables are created. Existing rows are never touched, so the
+    journal, events and audit chain stay byte-identical.
+    """
+
+    if has_staging_schema(connection):
+        return False
+    with transaction(connection):
+        for statement in _split_sql(STAGING_SCHEMA_SQL):
+            connection.execute(statement)
+        connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+            (STAGING_SCHEMA_VERSION, utc_now()),
+        )
+        append_audit(
+            connection,
+            action="migrate_schema",
+            entity="database",
+            entity_id=f"schema-{STAGING_SCHEMA_VERSION}",
+            data_sha256=sha256_text(STAGING_SCHEMA_SQL),
+        )
+    return True
+
+
+def _split_sql(script: str) -> list[str]:
+    statements: list[str] = []
+    buffer = ""
+    for line in script.splitlines(keepends=True):
+        buffer += line
+        if sqlite3.complete_statement(buffer):
+            if buffer.strip():
+                statements.append(buffer.strip())
+            buffer = ""
+    if buffer.strip():
+        statements.append(buffer.strip())
+    return statements
 
 
 def get_settings(connection: sqlite3.Connection) -> dict[str, str]:

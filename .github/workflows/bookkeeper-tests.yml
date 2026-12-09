@@ -1,0 +1,27 @@
+name: Bookkeeper tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "skills/Productivity/bookkeeper/**"
+      - "skills/Productivity/ebay-invoice-export/**"
+      - "skills/Workflows/ebay-invoice-print/**"
+      - ".github/workflows/bookkeeper-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  unittest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run bookkeeper and eBay workflow unit tests (stdlib only)
+        run: |
+          python3 --version
+          python3 -m unittest discover -s skills/Productivity/bookkeeper/tests -v
+          python3 -m unittest discover -s skills/Workflows/ebay-invoice-print/tests -v
