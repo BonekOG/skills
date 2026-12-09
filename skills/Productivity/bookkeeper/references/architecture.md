@@ -60,6 +60,11 @@ triggers against `UPDATE` and `DELETE`. The hash chain makes out-of-band edits
 detectable. The database should still be backed up and access-controlled like
 any other bookkeeping record.
 
+Payment exports are staged in `payment_transactions` (schema migration 2,
+created on first use). Staged rows are immutable and are not part of the
+journal until `book-transaction` turns one row into an `expense_paid` event
+with the idempotency key `payment-tx:<tx_key>`.
+
 Money is stored as integer cents. Dates are stored as ISO calendar dates;
 timestamps are UTC ISO-8601 values. Currency totals are never stored as floats.
 
@@ -148,14 +153,37 @@ events use the same shape with role `supplier`, a `purchase_invoice` or
 `small_business` or `no_input_vat` books the gross amount to the expense
 account. `standard_19` and `standard_7` split net and VAT.
 
+A third type, `reversal`, is a storno. It has no lines of its own: it names
+the original in `reverses_event_id`, uses the idempotency key
+`reversal:<event_id>`, carries `booking_date` and `reason`, and books the
+original journal lines with debit and credit swapped. A replacement event for a
+correction is an ordinary `sales_invoice_paid` or `expense_paid` event with
+`corrects_event_id`; it is accepted only after the original was reversed.
+
+```json
+{
+  "schema": "bookkeeper.event.v1",
+  "event_id": "<uuid5>",
+  "type": "reversal",
+  "occurred_at": "2026-12-10T09:00:00Z",
+  "source": "bookkeeper",
+  "idempotency_key": "reversal:<original event_id>",
+  "reverses_event_id": "<original event_id>",
+  "booking_date": "2026-12-10",
+  "reason": "Bestellung storniert"
+}
+```
+
 The event's monetary lines must add up exactly. An event whose idempotency key
 already exists with a different canonical payload is rejected as a conflict;
 the same payload is reported as already imported. This makes retries safe.
 
 ## eBay handoff
 
-The exporter writes a private JSONL event file after a successful PDF export.
-The file path is passed to the bookkeeping importer by the workflow runner. The
+The exporter writes a private JSONL event file after a successful PDF export
+into the workflow's persistent outbox (`booking-events/pending`). The runner
+imports every pending file and moves it to `booking-events/imported` only after
+a clean import. The
 runner never reads or reports invoice contents. The importer returns aggregate
 counts only.
 
