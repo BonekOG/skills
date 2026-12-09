@@ -76,7 +76,9 @@ def _load_dotenv(path: Path) -> None:
 
 
 def stored_refresh_token(data_dir: Path) -> str:
-    path = Path(data_dir) / ".tokens" / "ebay.json"
+    # Same override as auth.token_store_path (sandbox rehearsals).
+    override = os.environ.get("EBAY_INVOICE_EXPORT_TOKEN_STORE", "").strip()
+    path = Path(override).expanduser() if override else Path(data_dir) / ".tokens" / "ebay.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):

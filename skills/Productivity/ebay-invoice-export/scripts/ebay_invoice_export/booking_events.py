@@ -63,6 +63,73 @@ def _revenue_account(tax_case: str) -> str:
     }.get(tax_case, "4000")
 
 
+def _tax_from_net(net_cents: int, rate_bp: int) -> int:
+    # Mirrors bookkeeping_core.money.tax_from_net_cents (half-up).
+    return int(
+        (Decimal(net_cents) * Decimal(rate_bp) / Decimal(10000)).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
+    )
+
+
+def _fold_negative_lines(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge discount (negative) lines into their positive siblings.
+
+    The bookkeeper importer only accepts positive line amounts, so an eBay
+    order with a discount line could never be booked (invalid_money). Lines
+    are grouped by tax rate and account; the group total stays exact.
+    """
+    if all(int(line.get("gross_cents") or 0) > 0 for line in lines):
+        return lines
+    groups: dict[tuple[int, str], dict[str, Any]] = {}
+    for line in lines:
+        key = (int(line.get("tax_rate_bp") or 0), str(line.get("account") or ""))
+        group = groups.setdefault(
+            key,
+            {
+                "descriptions": [],
+                "quantity": 0,
+                "gross_cents": 0,
+                "tax_rate_bp": key[0],
+                "account": key[1],
+            },
+        )
+        group["descriptions"].append(str(line.get("description") or ""))
+        group["gross_cents"] += int(line.get("gross_cents") or 0)
+        if int(line.get("gross_cents") or 0) > 0:
+            group["quantity"] += int(line.get("quantity") or 0)
+    folded: list[dict[str, Any]] = []
+    for group in groups.values():
+        gross = group["gross_cents"]
+        if gross <= 0:
+            continue
+        rate = group["tax_rate_bp"]
+        net = gross
+        if rate:
+            base = int(
+                (Decimal(gross) * Decimal(10000) / Decimal(10000 + rate)).quantize(
+                    Decimal("1"), rounding=ROUND_HALF_UP
+                )
+            )
+            net = base
+            for candidate in (base, base - 1, base + 1, base - 2, base + 2):
+                if candidate + _tax_from_net(candidate, rate) == gross:
+                    net = candidate
+                    break
+        folded.append(
+            {
+                "description": "; ".join(d for d in group["descriptions"] if d)[:500],
+                "quantity": max(group["quantity"], 1),
+                "gross_cents": gross,
+                "net_cents": net,
+                "tax_cents": _tax_from_net(net, rate) if rate else 0,
+                "tax_rate_bp": rate,
+                "account": group["account"],
+            }
+        )
+    return folded
+
+
 def sales_event(
     payload: dict[str, Any],
     *,
@@ -93,6 +160,7 @@ def sales_event(
                 "account": account,
             }
         )
+    lines = _fold_negative_lines(lines)
     totals = payload.get("totals") or {}
     gross_cents = int(totals.get("gross_cents") or 0)
     when = occurred_at or _now()
