@@ -1,0 +1,6 @@
+interface:
+  display_name: "eBay Invoice Export"
+  short_description: "Export paid unshipped eBay invoices"
+  default_prompt: "Export all paid unshipped eBay orders."
+policy:
+  allow_implicit_invocation: false

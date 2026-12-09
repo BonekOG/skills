@@ -1,0 +1,4 @@
+interface:
+  display_name: "Print Documents"
+  short_description: "Print documents from a local directory"
+  default_prompt: "Print the PDF files in this directory."

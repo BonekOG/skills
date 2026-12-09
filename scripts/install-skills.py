@@ -10,6 +10,12 @@ dependency checker remains available for a strict machine-specific report.
 
 Usage:
   python scripts/install-skills.py [--target DIR] [--skill NAME[,NAME...]] [--dry-run]
+                                   [--skip-post-install]
+
+A package may ship scripts/post_install.py. After copying, the installer runs
+that hook once per package so setup work that depends on the installed location
+can happen there. A failing hook is reported as a warning; it does not undo the
+installation.
 """
 
 from __future__ import annotations
@@ -18,6 +24,7 @@ import argparse
 import importlib.util
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -59,6 +66,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--dry-run",
         action="store_true",
         help="report changes without copying or removing anything",
+    )
+    parser.add_argument(
+        "--skip-post-install",
+        action="store_true",
+        help="do not run scripts/post_install.py hooks after installing",
     )
     return parser.parse_args(argv)
 
@@ -192,11 +204,50 @@ def replace_package(staged: Path, destination: Path) -> bool:
     return existed
 
 
+def run_post_install_hook(name: str, package_dir: Path) -> None:
+    """Run the package's optional post-install hook without failing the install."""
+    script = package_dir / "scripts" / "post_install.py"
+    if not script.is_file():
+        return
+    command = [sys.executable, str(script)]
+    if not sys.stdin.isatty():
+        command.append("--non-interactive")
+    environment = dict(os.environ)
+    environment["SKILL_DIR"] = str(package_dir)
+    environment["PYTHONPATH"] = os.pathsep.join(
+        [str(package_dir / "scripts"), environment.get("PYTHONPATH", "")]
+    ).strip(os.pathsep)
+    try:
+        process = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            cwd=str(package_dir),
+            env=environment,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"warning: post-install hook for {name} could not run: {exc}", file=sys.stderr)
+        return
+    for line in (process.stdout or "").strip().splitlines():
+        print(f"        {line}")
+    for line in (process.stderr or "").strip().splitlines():
+        print(f"        {line}", file=sys.stderr)
+    if process.returncode != 0:
+        print(
+            f"warning: post-install hook for {name} reported a problem "
+            f"(exit {process.returncode}); the package itself is installed",
+            file=sys.stderr,
+        )
+
+
 def install(
     packages: dict[str, Path],
     selected: list[str],
     target_dir: Path,
     dry_run: bool,
+    run_hooks: bool = True,
 ) -> int:
     installed = sum(1 for name in selected if not path_exists(target_dir / name))
     replaced = len(selected) - installed
@@ -227,6 +278,8 @@ def install(
             existed = replace_package(stage_root / name, destination)
             action = "replace" if existed else "install"
             print(f"{action:<7} {destination}")
+            if run_hooks:
+                run_post_install_hook(name, destination)
     print(
         f"Summary: {installed} installed, {replaced} replaced, {len(selected)} total."
     )
@@ -249,6 +302,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             selected,
             args.target.expanduser().resolve(),
             args.dry_run,
+            run_hooks=not args.skip_post_install,
         )
     except (InstallError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

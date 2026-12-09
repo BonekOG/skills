@@ -1,0 +1,43 @@
+{
+  "schema": "bookkeeper.event.v1",
+  "event_id": "00000000-0000-0000-0000-000000000001",
+  "type": "sales_invoice_paid",
+  "occurred_at": "2026-12-03T10:15:00Z",
+  "source": "example",
+  "source_id": "ORDER-EXAMPLE",
+  "idempotency_key": "example:ORDER-EXAMPLE",
+  "currency": "EUR",
+  "counterparty": {
+    "role": "customer",
+    "name": "Example Customer",
+    "street": "Example Street 1",
+    "postal_code": "10115",
+    "city": "Berlin",
+    "country": "DE"
+  },
+  "document": {
+    "kind": "sales_invoice",
+    "number": "2026-0001",
+    "date": "2026-12-03",
+    "service_date": "2026-12-01",
+    "file": "/private/path/2026-0001.pdf",
+    "sha256": ""
+  },
+  "payment": {
+    "method": "bank_transfer",
+    "paid_at": "2026-12-03",
+    "amount_cents": 11900
+  },
+  "tax_case": "standard_19",
+  "lines": [
+    {
+      "description": "Example article",
+      "quantity": 1,
+      "gross_cents": 11900,
+      "net_cents": 10000,
+      "tax_cents": 1900,
+      "tax_rate_bp": 1900,
+      "account": "4000"
+    }
+  ]
+}

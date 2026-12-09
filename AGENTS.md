@@ -16,9 +16,14 @@ The category folders group packages by audience:
 - `Helper/` holds supporting workflows an agent uses during a session: research,
   prototyping, test-first development, code review, bug diagnosis, domain
   modeling, grilling, PR writing, and interactive wizards.
+- `Productivity/` holds task-oriented automation for everyday work: eBay
+  invoice export, Deutsche Post Internetmarke stamp sheets, local document
+  printing, EÜR bookkeeping with a Z3 audit package, and similar operational
+  tools.
 - `Workflows/` holds commands a person invokes deliberately: PR babysitting,
-  handoffs, interviews, implementation and ticket workflows, teaching,
-  architecture improvement, and wayfinding. Most are manual-only.
+  eBay invoice export plus stamp purchase, printing and EÜR booking, handoffs, interviews,
+  implementation and ticket workflows, teaching, architecture improvement, and
+  wayfinding. Most are manual-only.
 
 Category folders are repository organization only. `scripts/install-skills.py`
 flattens the tree, so every package installs as `<CODEX_HOME>/skills/<skill>`
@@ -43,7 +48,7 @@ the current repository state with `git status`, `git log --oneline -5`, and
 - Never discard, overwrite, or rewrite uncommitted user work.
 - Never commit secrets or generated artifacts such as `__pycache__` or `.DS_Store` files.
 - Do not run destructive commands or reformat unrelated files. Keep each change limited to the assigned work item.
-- Keep packages inside a category folder and keep category folder names as they are: `Engineering`, `Helper`, and `Workflows`.
+- Keep packages inside a category folder and keep category folder names as they are: `Engineering`, `Helper`, `Productivity`, and `Workflows`.
 - Keep frontmatter `name` equal to the package directory name. Renaming a package means renaming its directory and updating its link in `README.md` and its path in this file.
 
 ## Using skills
@@ -99,6 +104,12 @@ stages all copies before changing the target, and skips `.DS_Store`,
 `__pycache__`, and compiled Python files while copying. Unrelated skills in the
 target directory stay untouched.
 
+After copying a package, the installer runs that package's
+`scripts/post_install.py` hook when the file exists. Hooks see `SKILL_DIR` and
+receive `--non-interactive` when the installer has no terminal. A failing or
+missing configuration is reported as a warning and never undoes the copy;
+`--skip-post-install` turns hooks off entirely.
+
 Before copying, the installer calls `scripts/check-dependencies.py` for the
 selected packages. Invalid or missing `meta.json` files abort
 installation before the target is changed. Missing runtime commands are
@@ -127,10 +138,10 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
   development adds or removes a runtime command. `check-format.py` rejects a missing or invalid
   metadata file, stale `metadata.requires` or `metadata.version`, and any `compatibility` value that
   differs from the canonical text generated from `meta.json`. The file uses `schemaVersion: 1`, a
-  stable `version`, a sorted unique `requires` list, and an optional `detail` string. Dependency
+  stable `version`, and a sorted unique `requires` list. Dependency
   changes without package content changes are covered by the repository version, not by bumping
   every skill version.
-- Never add `SKILL.md` to `skills/`, `skills/Engineering/`, `skills/Helper/`, or `skills/Workflows/`; those are containers, not packages.
+- Never add `SKILL.md` to `skills/`, `skills/Engineering/`, `skills/Helper/`, `skills/Productivity/`, or `skills/Workflows/`; those are containers, not packages.
 - When adding or revising a `description`, write it in third person and begin with a use trigger such as `Use when` or `Use for`; `check-format.py` rejects any other opening. Name relevant file extensions when they help agents recognize when to invoke the skill.
 - Treat `SKILL.md` as the entry point and router. Keep its routing concise and point to the appropriate references.
 - Put detailed guidance in `references/` and load those files only when relevant to the task. Some imported packages keep topic files at the package root instead, such as `LOGIC.md`, `UI.md`, `tests.md`, or `ADR-FORMAT.md`; route to each of them from `SKILL.md` and keep the package's existing pattern. Use `references/` for new packages and substantial rewrites.
@@ -141,7 +152,7 @@ this repository tooling in `scripts/`; do not copy it into individual skills.
   `interface.short_description` must be non-empty; `interface.default_prompt` is optional. If
   either `policy.allow_implicit_invocation` or frontmatter `disable-model-invocation` is present,
   both are required and must be inverse.
-- Keep each skill's runnable tooling with that skill. Optional `scripts/` and `templates/` must be runnable or directly usable, documented, and portable, and every file in them must be named in the package's `SKILL.md`; `check-format.py` rejects an unreferenced file. Document runnable tooling's expected working directory, prerequisites, exit codes, and whether a clean run is a verdict.
+- Keep each skill's runnable tooling with that skill. Optional `scripts/` and `templates/` must be runnable or directly usable, documented, and portable. Every file directly in `templates/` must be named in the package's `SKILL.md`, and files directly in `scripts/` must be named so the entry points stay discoverable; modules inside a bundled package are implementation detail and need no mention. `check-format.py` rejects an unreferenced template or top-level script. Document runnable tooling's expected working directory, prerequisites, exit codes, and whether a clean run is a verdict.
 - Keep Markdown tables well-formed and every relative Markdown link pointed at a real repository path.
 
 ## Working on an existing skill
@@ -208,7 +219,8 @@ in `meta.json` and the root `VERSION`, metadata completeness, canonical
 `compatibility` values, agent metadata fields, invocation-policy consistency,
 relative Markdown links in the repository, and that every file in a
 `references/`, `scripts/`, or `templates/` directory is mentioned in its
-`SKILL.md`. It locates the repository root from its own path, so it runs from
+`SKILL.md`; modules inside a bundled package below `scripts/` are covered by
+the entry point the skill documents. It locates the repository root from its own path, so it runs from
 any directory. The history-aware version check is `release.py check --base`.
 
 Compare the branch against its target branch when running the underlying checks

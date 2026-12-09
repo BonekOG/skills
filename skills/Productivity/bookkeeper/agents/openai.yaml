@@ -1,0 +1,6 @@
+interface:
+  display_name: "Bookkeeper"
+  short_description: "Cash-basis EÜR journal and Z3 audit export"
+  default_prompt: "Show the bookkeeper status and next safe step."
+policy:
+  allow_implicit_invocation: false

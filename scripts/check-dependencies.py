@@ -41,7 +41,6 @@ class SkillMetadata:
 
     version: str
     required: tuple[str, ...] = ()
-    detail: str | None = None
 
 
 def load_skill_metadata(root: Path) -> dict[str, SkillMetadata]:
@@ -74,7 +73,7 @@ def load_skill_metadata(root: Path) -> dict[str, SkillMetadata]:
             raise SkillMetadataError(
                 f"{relative}: schemaVersion must be {METADATA_SCHEMA_VERSION}"
             )
-        unknown_keys = set(document) - {"schemaVersion", "version", "requires", "detail"}
+        unknown_keys = set(document) - {"schemaVersion", "version", "requires"}
         if unknown_keys:
             raise SkillMetadataError(
                 f"{relative}: unknown field(s): {', '.join(sorted(unknown_keys))}"
@@ -89,14 +88,7 @@ def load_skill_metadata(root: Path) -> dict[str, SkillMetadata]:
             isinstance(command, str) for command in required
         ):
             raise SkillMetadataError(f"{relative}: requires must be a string list")
-        detail = document.get("detail")
-        if detail is not None and not isinstance(detail, str):
-            raise SkillMetadataError(f"{relative}: detail must be a string")
-        spec = SkillMetadata(
-            version=version,
-            required=tuple(required),
-            detail=detail,
-        )
+        spec = SkillMetadata(version=version, required=tuple(required))
         registry[name] = spec
     if not registry:
         raise SkillMetadataError(f"no skill packages found in {skills_dir}")
@@ -117,10 +109,7 @@ def compatibility_for(spec: SkillMetadata) -> str | None:
     """Return the canonical compatibility text for a dependency spec."""
     if not spec.required:
         return None
-    text = f"Requires {human_join(spec.required)}."
-    if spec.detail:
-        text += f" {spec.detail}"
-    return text
+    return f"Requires {human_join(spec.required)}."
 
 
 def validate_skill_metadata(registry: dict[str, SkillMetadata]) -> list[str]:
@@ -138,11 +127,6 @@ def validate_skill_metadata(registry: dict[str, SkillMetadata]) -> list[str]:
         for command in spec.required:
             if not EXECUTABLE_PATTERN.fullmatch(command):
                 problems.append(f"{name}: invalid executable name {command!r}")
-        if spec.detail is not None:
-            if not spec.detail or spec.detail != spec.detail.strip():
-                problems.append(f"{name}: detail must be a non-empty trimmed string")
-            if not spec.required:
-                problems.append(f"{name}: detail requires at least one required command")
         compatibility = compatibility_for(spec)
         if compatibility is not None and len(compatibility) > 500:
             problems.append(f"{name}: compatibility exceeds 500 characters")

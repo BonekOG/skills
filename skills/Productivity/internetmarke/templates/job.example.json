@@ -1,0 +1,19 @@
+{
+  "sender": {
+    "name": "Max Mustermann",
+    "street": "Musterstraße 1",
+    "postal_code": "10115",
+    "city": "Berlin",
+    "country": "DEU"
+  },
+  "recipients": [
+    {
+      "name": "Erika Mustermann",
+      "street": "Beispielgasse 7",
+      "postal_code": "10115",
+      "city": "Berlin",
+      "country": "DEU",
+      "reference": "ORDER-123"
+    }
+  ]
+}

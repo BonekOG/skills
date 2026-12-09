@@ -613,6 +613,10 @@ def main() -> int:
             for asset in sorted(path for path in bundle_dir.rglob("*") if path.is_file()):
                 if asset.name.startswith("."):
                     continue
+                if bundle == "scripts" and asset.parent != bundle_dir:
+                    # Modules inside a bundled package are implementation detail
+                    # behind the entry point the skill documents.
+                    continue
                 checked_assets += 1
                 if asset.name not in skill_text:
                     problems.append(

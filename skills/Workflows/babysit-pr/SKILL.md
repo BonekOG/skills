@@ -1,11 +1,9 @@
 ---
 name: babysit-pr
 description: Use when babysitting a GitHub pull request through review rounds.
-compatibility: "Requires bash, cat, gh, git, jq, and sed. The GitHub CLI must be authenticated."
+compatibility: "Requires bash, cat, gh, git, jq, and sed."
 disable-model-invocation: true
 ---
-
-# Babysit a PR
 
 Carry a GitHub pull request to a reviewed, merge-ready state. Each push starts another review round
 and can expose adjacent findings. Verify every finding against the current code, fix blockers, and

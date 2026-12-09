@@ -1,0 +1,41 @@
+# Minimal configuration for the eBay invoice export skill.
+# Create it with: export_paid_invoices.py --init-config
+# Credentials belong in the .env file next to this file.
+
+[shop]
+# Required for the invoice header.
+name = ""
+street = ""
+postal_code = ""
+city = ""
+country = "DE"
+tax_id = ""      # Steuernummer oder USt-IdNr. — eines von beiden ist Pflicht
+vat_id = ""
+
+# Optional; appear in the invoice footer only when filled.
+email = ""
+phone = ""
+bank_name = ""
+iban = ""
+bic = ""
+
+[invoice]
+small_business = true   # § 19 UStG: no VAT on the invoice
+tax_rate = 19           # only used when small_business = false
+start_number = 1        # next invoice number
+
+[ebay]
+environment = "production"
+marketplace_id = "EBAY_DE"
+lookback_days = 14
+
+[storage]
+output_root = "~/Documents/eBay-Rechnungen"
+data_dir = "~/.local/share/ebay-invoice-export"
+
+[bookkeeping]
+# Shared by bookkeeper. Company and tax data are reused from [shop];
+# the small-business flag is reused from [invoice] unless overridden here.
+# database = "~/.local/share/bookkeeper/bookkeeping.sqlite3"
+# fiscal_year = 2026
+# small_business = true
